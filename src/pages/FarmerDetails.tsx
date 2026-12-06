@@ -2,12 +2,14 @@ import { useState, useEffect } from 'react';
 import api from '../api';
 import {
   PackageOpen, MapPin, Scale, Plus, Loader2, Navigation, CheckCircle2,
-  Sprout, IndianRupee, TrendingUp, ClipboardList, Truck, PackageCheck, Clock
+  Sprout, IndianRupee, TrendingUp, ClipboardList, Truck, PackageCheck, Clock, Volume2
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import VoiceAssistant from '../components/VoiceAssistant';
 import PriceTrendModal from '../components/PriceTrendModal';
-import { getVegTelugu } from '../utils/telugu';
+import {
+  AppLang, FARMER_COPY, getVegEmoji, getVegLocalName, getVegTelugu, speakText
+} from '../utils/telugu';
 import toast, { Toaster } from 'react-hot-toast';
 import { useAuthStore } from '../store/useAuthStore';
 
@@ -35,12 +37,22 @@ export default function FarmerDetails() {
     total_earnings: 0,
   });
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+  const [uiLang, setUiLang] = useState<AppLang>(() => {
+    const saved = localStorage.getItem('agrismart_farmer_lang');
+    return (saved === 'te-IN' || saved === 'hi-IN' || saved === 'en-IN') ? saved : 'en-IN';
+  });
   const [trendModal, setTrendModal] = useState<{ open: boolean; vegetable: string; district: string }>({
     open: false,
     vegetable: '',
     district: '',
   });
   const navigate = useNavigate();
+  const t = FARMER_COPY[uiLang];
+
+  const changeUiLang = (nextLang: AppLang) => {
+    setUiLang(nextLang);
+    localStorage.setItem('agrismart_farmer_lang', nextLang);
+  };
 
   const { userId: farmerId, name: farmerName, mobile: farmerMobile } = useAuthStore();
   const farmerQuery = new URLSearchParams();
@@ -68,7 +80,15 @@ export default function FarmerDetails() {
           api.get(farmerCropsEndpoint),
           api.get(farmerOrdersEndpoint),
         ]);
-        if (distRes.data.success) setDistricts(distRes.data.districts);
+        if (distRes.data.success) {
+          setDistricts(distRes.data.districts);
+          const firstCropDist = cropsRes.data.success && cropsRes.data.crops?.[0]?.district;
+          const savedDist = localStorage.getItem('agrismart_farmer_district');
+          const defaultDist = firstCropDist || savedDist || (distRes.data.districts.find((d: any) => d.district === 'Guntur')?.district) || distRes.data.districts[0]?.district || '';
+          if (defaultDist) {
+            setFormData(prev => prev.district ? prev : { ...prev, district: defaultDist });
+          }
+        }
         if (vegRes.data.success) setVegetables(vegRes.data.vegetables);
         if (ordRes.data.success) {
           setOrders(ordRes.data.orders || []);
@@ -168,23 +188,36 @@ export default function FarmerDetails() {
       try {
         const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}`);
         const data = await res.json();
-        setFormData(p => ({ ...p, city: data.address?.city || data.address?.town || p.city, pincode: data.address?.postcode || p.pincode, street: data.address?.road || p.street, district: data.address?.state_district || p.district }));
+        const rawDist = String(data.address?.state_district || data.address?.city || '');
+        const matchedDist = districts.find(d => rawDist.toLowerCase().includes(d.district.toLowerCase()))?.district || rawDist;
+        setFormData(p => ({ ...p, city: data.address?.city || data.address?.town || p.city, pincode: data.address?.postcode || p.pincode, street: data.address?.road || p.street, district: matchedDist || p.district }));
       } catch {}
       setLocating(false);
-      toast.success("Location locked!");
+      toast.success(uiLang === 'te-IN' ? 'స్థానం ఖరారైంది!' : uiLang === 'hi-IN' ? 'लोकेशन लॉक हो गई!' : 'Location locked!');
     }, () => setLocating(false));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!formData.district || !formData.vegetable || !formData.quantity) {
+      toast.error(uiLang === 'te-IN' ? 'దయచేసి కూరగాయ మరియు బరువు ఎంచుకోండి' : uiLang === 'hi-IN' ? 'कृपया सब्जी और वजन चुनें' : 'Please select district, vegetable and quantity');
+      return;
+    }
     if (priceError) return;
     setLoading(true);
     try {
-      const res = await api.post('/farmer/details', { farmer_id: farmerId, name: farmerName, mobile: farmerMobile, district: formData.district, vegetable: formData.vegetable, quantity: parseFloat(formData.quantity), price: parseFloat(formData.price), street: formData.street, city: formData.city, pincode: formData.pincode, lat: location?.lat, lon: location?.lon });
+      const submitPrice = procurementPrice !== null ? Math.round(procurementPrice) : parseFloat(formData.price || '0');
+      const res = await api.post('/farmer/details', { farmer_id: farmerId, name: farmerName, mobile: farmerMobile, district: formData.district, vegetable: formData.vegetable, quantity: parseFloat(formData.quantity), price: submitPrice, street: formData.street, city: formData.city, pincode: formData.pincode, lat: location?.lat, lon: location?.lon });
       if (res.data.success) {
         setCrops([...crops, res.data.entry]);
-        setFormData({ district: '', vegetable: '', quantity: '', price: '', street: '', city: '', pincode: '' });
-        setLocation(null);
+        const spokenVeg = getVegLocalName(formData.vegetable, uiLang);
+        speakText(
+          uiLang === 'te-IN' ? `${formData.quantity} కేజీల ${spokenVeg} లిస్ట్ అయింది!`
+          : uiLang === 'hi-IN' ? `${formData.quantity} किलो ${spokenVeg} लिस्ट हो गई!`
+          : `${formData.quantity} kg ${formData.vegetable} listed!`,
+          uiLang
+        );
+        setFormData({ district: formData.district, vegetable: '', quantity: '', price: '', street: '', city: '', pincode: '' });
         toast.success("Crop listed successfully! 🌾");
       } else {
         toast.error(res.data.message || "Could not list crop");
@@ -192,14 +225,68 @@ export default function FarmerDetails() {
     } catch { toast.error("Server error"); } finally { setLoading(false); }
   };
 
-  const handleVoiceCommand = (res: any) => {
-    if (res.intent === 'add_crop') {
+  const handleVoiceCommand = async (res: any) => {
+    if (res.intent === 'add_crop_confirm' && res.data) {
+      const { vegetable, quantity, district, price } = res.data;
+      const matchedVeg = vegetables.find(v => v.toLowerCase() === String(vegetable || '').toLowerCase()) || vegetable;
+      const matchedDist = districts.find(d => d.district.toLowerCase() === String(district || '').toLowerCase())?.district || formData.district || districts[0]?.district || 'Guntur';
+      if (!matchedVeg || !quantity) return;
+      try {
+        const postRes = await api.post('/farmer/details', {
+          farmer_id: farmerId,
+          name: farmerName,
+          mobile: farmerMobile,
+          district: matchedDist,
+          vegetable: matchedVeg,
+          quantity: Number(quantity),
+          price: Number(price || 0),
+          lat: location?.lat,
+          lon: location?.lon,
+        });
+        if (postRes.data.success) {
+          setCrops(prev => [...prev, postRes.data.entry]);
+          setActiveTab('inventory');
+          toast.success(`${quantity} kg ${matchedVeg} listed at ₹${postRes.data.entry.price}/kg!`);
+        } else {
+          toast.error(postRes.data.message || 'Could not list crop');
+        }
+      } catch {
+        toast.error('Server error while saving crop');
+      }
+    } else if (res.intent === 'add_crop') {
       const { vegetable, quantity, district, price } = res.data;
       const matchedVeg = vegetables.find(v => v.toLowerCase() === vegetable?.toLowerCase()) || vegetable;
       const matchedDist = districts.find(d => d.district.toLowerCase() === district?.toLowerCase())?.district || district;
-      setFormData(prev => ({ ...prev, vegetable: matchedVeg || prev.vegetable, quantity: quantity || prev.quantity, district: matchedDist || prev.district, price: price || prev.price }));
+      setFormData(prev => ({ ...prev, vegetable: matchedVeg || prev.vegetable, quantity: quantity ? String(quantity) : prev.quantity, district: matchedDist || prev.district, price: price ? String(price) : prev.price }));
       toast.success("Voice Data Applied!");
-    } else if (res.intent === 'navigate') { navigate(res.data.path); }
+    } else if (res.intent === 'predict' && res.data?.vegetable) {
+      setTrendModal({ open: true, vegetable: res.data.vegetable, district: res.data.district || formData.district || 'Guntur' });
+    } else if (res.intent === 'navigate') {
+      navigate(res.data.path);
+    }
+  };
+
+  const speakDashboardGuide = () => {
+    if (uiLang === 'te-IN') {
+      speakText(`మీ డ్యాష్‌బోర్డ్: ${crops.length} పంటలు లిస్ట్ అయ్యాయి. ${orderSummary.pending_count} ఆర్డర్లు ప్యాక్ చేయడానికి సిద్ధంగా ఉన్నాయి. మొత్తం ఆదాయం ${orderSummary.total_earnings} రూపాయలు. పంట అమ్మడానికి కూరగాయ బొమ్మను నొక్కండి లేదా మైక్ నొక్కి మాట్లాడండి.`, 'te-IN');
+    } else if (uiLang === 'hi-IN') {
+      speakText(`आपका डैशबोर्ड: ${crops.length} फसलें लिस्ट हैं। ${orderSummary.pending_count} ऑर्डर पैक करने के लिए तैयार हैं। कुल कमाई ${orderSummary.total_earnings} रुपये। फसल बेचने के लिए सब्जी की तस्वीर दबाएं या माइक पर बोलें।`, 'hi-IN');
+    } else {
+      speakText(`Your dashboard: ${crops.length} crops listed, ${orderSummary.pending_count} orders waiting to pack, total earnings ${orderSummary.total_earnings} rupees. Tap any vegetable picture or press Speak to sell.`, 'en-IN');
+    }
+  };
+
+  const speakOrderSummary = (ord: any) => {
+    const first = ord.items?.[0];
+    const veg = first ? getVegLocalName(first.vegetable, uiLang) : '';
+    const qty = first?.quantity ?? '';
+    if (uiLang === 'te-IN') {
+      speakText(`ఆర్డర్: ${qty} కేజీల ${veg}. మీకు వచ్చే మొత్తం ${ord.farmer_subtotal} రూపాయలు. ${ord.status === 'pending' ? 'ప్యాక్ చేయడానికి పసుపు బటన్ నొక్కండి.' : ''}`, 'te-IN');
+    } else if (uiLang === 'hi-IN') {
+      speakText(`ऑर्डर: ${qty} किलो ${veg}। आपकी कुल कमाई ${ord.farmer_subtotal} रुपये। ${ord.status === 'pending' ? 'पैक करने के लिए पीला बटन दबाएं।' : ''}`, 'hi-IN');
+    } else {
+      speakText(`Order for ${qty} kg ${first?.vegetable || 'produce'}. Payout ${ord.farmer_subtotal} rupees. Status ${ord.status}.`, 'en-IN');
+    }
   };
 
   const handleDelete = async (cropId: string) => {
@@ -255,22 +342,52 @@ export default function FarmerDetails() {
         <div className="flex flex-wrap items-center justify-between gap-4 mb-2 animate-slide-up">
           <div className="flex items-center gap-4">
             <div className="p-3 rounded-2xl glass border-green-500/30 shadow-lg"><Sprout className="w-6 h-6 text-green-400" /></div>
-            <div><h1 className="text-2xl font-black text-white">Farmer Dashboard</h1><p className="text-sm text-slate-500">Manage harvest, prices & incoming orders</p></div>
+            <div><h1 className="text-2xl font-black text-white">{t.title}</h1><p className="text-sm text-slate-400">{t.subtitle}</p></div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="flex p-1 rounded-xl bg-slate-900/90 border border-white/10">
+              {([
+                { code: 'en-IN', label: 'EN' },
+                { code: 'te-IN', label: 'తెలుగు' },
+                { code: 'hi-IN', label: 'हिन्दी' },
+              ] as { code: AppLang; label: string }[]).map((l) => (
+                <button
+                  key={l.code}
+                  type="button"
+                  onClick={() => changeUiLang(l.code)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition-all ${
+                    uiLang === l.code ? 'bg-green-600 text-white shadow' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {l.label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={speakDashboardGuide}
+              className="px-3 py-2 rounded-xl bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/30 text-blue-300 text-xs font-black flex items-center gap-1.5 transition-all"
+              title="Listen to dashboard summary"
+            >
+              <Volume2 className="w-4 h-4" />
+              <span>{t.listenGuide}</span>
+            </button>
           </div>
         </div>
 
         {/* KPI Summary Cards */}
         <div className="grid grid-cols-3 gap-3 sm:gap-4 animate-slide-up">
           <div className="p-4 rounded-2xl glass border-green-500/20">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Active Crops</p>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">{t.activeCrops}</p>
             <p className="text-2xl font-black text-white mt-1">{crops.length}</p>
           </div>
           <div className="p-4 rounded-2xl glass border-blue-500/20">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Pending Dispatch</p>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">{t.pendingOrders}</p>
             <p className="text-2xl font-black text-amber-400 mt-1">{orderSummary.pending_count}</p>
           </div>
           <div className="p-4 rounded-2xl glass border-green-500/20">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total Earnings</p>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">{t.earnings}</p>
             <p className="text-2xl font-black text-green-400 mt-1">₹{orderSummary.total_earnings}</p>
           </div>
         </div>
@@ -286,7 +403,7 @@ export default function FarmerDetails() {
                 : 'text-slate-400 hover:text-white'
             }`}
           >
-            <PackageOpen className="w-4 h-4" /> Crop Inventory ({crops.length})
+            <PackageOpen className="w-4 h-4" /> {t.tabInventory} ({crops.length})
           </button>
           <button
             type="button"
@@ -298,7 +415,7 @@ export default function FarmerDetails() {
             }`}
           >
             <ClipboardList className="w-4 h-4" />
-            <span>Orders to Dispatch</span>
+            <span>{t.tabOrders}</span>
             {orderSummary.pending_count > 0 && (
               <span className="px-2 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[10px] font-black animate-pulse">
                 {orderSummary.pending_count} New
@@ -374,7 +491,14 @@ export default function FarmerDetails() {
                         <MapPin className="w-3.5 h-3.5 text-blue-400 shrink-0" />
                         <span>Deliver to: <b className="text-white">{ord.delivery_address}</b></span>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => speakOrderSummary(ord)}
+                          className="px-3 py-2 rounded-xl bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/30 text-blue-300 text-xs font-black flex items-center gap-1.5 transition-all"
+                        >
+                          <Volume2 className="w-3.5 h-3.5" /> {t.listenOrder}
+                        </button>
                         {ord.status === 'pending' && (
                           <button
                             type="button"
@@ -383,7 +507,7 @@ export default function FarmerDetails() {
                             className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black flex items-center gap-1.5 disabled:opacity-50 transition-all"
                           >
                             {updatingOrderId === ord.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <PackageCheck className="w-3.5 h-3.5" />}
-                            Accept & Pack
+                            {t.acceptPack}
                           </button>
                         )}
                         {ord.status === 'packing' && (
@@ -394,7 +518,7 @@ export default function FarmerDetails() {
                             className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-black flex items-center gap-1.5 disabled:opacity-50 transition-all"
                           >
                             {updatingOrderId === ord.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Truck className="w-3.5 h-3.5" />}
-                            Mark Dispatched
+                            {t.dispatchBtn}
                           </button>
                         )}
                         {ord.status === 'dispatched' && (
@@ -405,7 +529,7 @@ export default function FarmerDetails() {
                             className="px-4 py-2 rounded-xl bg-green-600 hover:bg-green-500 text-white text-xs font-black flex items-center gap-1.5 disabled:opacity-50 transition-all"
                           >
                             {updatingOrderId === ord.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
-                            Mark Delivered
+                            {t.deliveredBtn}
                           </button>
                         )}
                         {ord.status === 'delivered' && (
@@ -423,31 +547,105 @@ export default function FarmerDetails() {
         ) : (
           <>
         <div className="rounded-3xl glass border-green-500/20 overflow-hidden shadow-2xl animate-slide-up" style={{ animationDelay: '100ms' }}>
-          <div className="p-6 bg-green-500/5 border-b border-green-500/10 flex items-center gap-3"><Plus className="w-5 text-green-400" /><h2 className="text-lg font-black text-white">Add Crop Availability</h2></div>
-          <form onSubmit={handleSubmit} className="p-6">
-            <div className="grid md:grid-cols-4 gap-5">
-              <div className="space-y-2"><label className="text-sm font-bold flex items-center gap-1.5 text-green-300/80"><MapPin className="w-4" /> District</label><select required value={formData.district} onChange={e=>setFormData({...formData, district: e.target.value})} style={selectStyle}><option value="">Select...</option>{districts.map(d=><option key={d.district} value={d.district}>{d.district}</option>)}</select></div>
-              <div className="space-y-2"><label className="text-sm font-bold flex items-center gap-1.5 text-green-300/80"><PackageOpen className="w-4" /> Vegetable</label><select required value={formData.vegetable} onChange={e=>setFormData({...formData, vegetable: e.target.value})} style={selectStyle}><option value="">Select...</option>{vegetables.map(v=><option key={v} value={v}>{v} {getVegTelugu(v) ? `(${getVegTelugu(v)})` : ''}</option>)}</select></div>
-              <div className="space-y-2"><label className="text-sm font-bold flex items-center gap-1.5 text-green-300/80"><Scale className="w-4" /> Quantity (kg)</label><input type="number" required min="1" value={formData.quantity} onChange={e=>setFormData({...formData, quantity: e.target.value})} className="input-dark" /></div>
-              <div className="space-y-2"><label className="text-sm font-bold flex items-center gap-1.5 text-green-300/80"><IndianRupee className="w-4" /> Equal Pay Rate (₹/kg)</label><input type="number" required min="1" readOnly={procurementPrice !== null} placeholder="Auto-set rate" value={formData.price} onChange={e=>setFormData({...formData, price: e.target.value})} className={`input-dark ${procurementPrice !== null ? 'opacity-80 cursor-not-allowed border-green-500/30' : ''} ${priceError ? 'border-red-500' : ''}`} /></div>
+          <div className="p-6 bg-green-500/5 border-b border-green-500/10 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <Plus className="w-5 text-green-400" />
+              <h2 className="text-lg font-black text-white">{t.addCropTitle}</h2>
+            </div>
+            <button
+              type="button"
+              onClick={handleGetLocation}
+              className={`px-3.5 py-2 rounded-xl text-xs font-black border flex items-center gap-1.5 transition-all ${
+                location ? 'bg-green-500/20 text-green-300 border-green-500/40' : 'bg-blue-500/15 text-blue-300 border-blue-500/30 hover:bg-blue-500/25'
+              }`}
+            >
+              {locating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Navigation className="w-3.5 h-3.5" />}
+              <span>{location ? t.gpsLocked : t.autoGps}</span>
+            </button>
+          </div>
+          <form onSubmit={handleSubmit} className="p-6 space-y-5">
+            {/* Picture-Tap Vegetable Grid */}
+            <div className="space-y-2.5">
+              <label className="text-sm font-bold flex items-center gap-1.5 text-green-300/90">
+                <PackageOpen className="w-4" /> {t.pickVeg}
+              </label>
+              <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
+                {vegetables.map((v) => {
+                  const selected = formData.vegetable === v;
+                  return (
+                    <button
+                      key={v}
+                      type="button"
+                      onClick={() => {
+                        setFormData(prev => ({ ...prev, vegetable: v }));
+                        speakText(getVegLocalName(v, uiLang), uiLang);
+                      }}
+                      className={`p-2.5 rounded-2xl border text-center transition-all flex flex-col items-center justify-center gap-1 ${
+                        selected
+                          ? 'bg-green-600/25 border-green-400 shadow-lg shadow-green-500/15 scale-[1.03]'
+                          : 'bg-slate-900/60 border-white/10 hover:border-green-500/40'
+                      }`}
+                    >
+                      <span className="text-2xl leading-none">{getVegEmoji(v)}</span>
+                      <span className={`text-[10px] font-bold leading-tight line-clamp-1 ${selected ? 'text-white' : 'text-slate-300'}`}>
+                        {getVegLocalName(v, uiLang)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grid md:grid-cols-3 gap-5">
+              <div className="space-y-2">
+                <label className="text-sm font-bold flex items-center gap-1.5 text-green-300/80"><MapPin className="w-4" /> {t.pickDistrict}</label>
+                <select required value={formData.district} onChange={e => { localStorage.setItem('agrismart_farmer_district', e.target.value); setFormData({...formData, district: e.target.value}); }} style={selectStyle}>
+                  <option value="">Select...</option>
+                  {districts.map(d=><option key={d.district} value={d.district}>{d.district}</option>)}
+                </select>
+              </div>
+              <div className="space-y-2">
+                <label className="text-sm font-bold flex items-center gap-1.5 text-green-300/80"><Scale className="w-4" /> {t.qtyLabel}</label>
+                <input type="number" required min="1" placeholder="e.g. 50" value={formData.quantity} onChange={e=>setFormData({...formData, quantity: e.target.value})} className="input-dark" />
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {[25, 50, 100, 250].map((w) => (
+                    <button
+                      key={w}
+                      type="button"
+                      onClick={() => setFormData(prev => ({ ...prev, quantity: String(w) }))}
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-black border transition-all ${
+                        formData.quantity === String(w)
+                          ? 'bg-green-600 text-white border-green-400'
+                          : 'bg-white/5 text-slate-300 border-white/10 hover:border-green-500/40'
+                      }`}
+                    >
+                      {w} kg
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="space-y-2">
+                <label className="text-sm font-bold flex items-center gap-1.5 text-green-300/80"><IndianRupee className="w-4" /> {t.payRateLabel} (₹/kg)</label>
+                <input type="number" required min="1" readOnly={procurementPrice !== null} placeholder="Auto-set rate" value={formData.price} onChange={e=>setFormData({...formData, price: e.target.value})} className={`input-dark ${procurementPrice !== null ? 'opacity-80 cursor-not-allowed border-green-500/30' : ''} ${priceError ? 'border-red-500' : ''}`} />
+              </div>
             </div>
             {priceError && <p className="text-[10px] text-red-400 mt-1">{priceError}</p>}
-            <button type="button" onClick={()=>setShowAdvanced(!showAdvanced)} className="mt-4 text-[10px] font-bold uppercase tracking-widest text-green-500/60 hover:text-green-400">{showAdvanced ? '− Hide Address' : '+ Add Address'}</button>
-            {showAdvanced && <div className="grid md:grid-cols-3 gap-5 mt-4 animate-scale-in">
+            <button type="button" onClick={()=>setShowAdvanced(!showAdvanced)} className="text-[10px] font-bold uppercase tracking-widest text-green-500/60 hover:text-green-400">{showAdvanced ? '− Hide Address' : '+ Add Address'}</button>
+            {showAdvanced && <div className="grid md:grid-cols-3 gap-5 animate-scale-in">
               <input type="text" placeholder="Street" value={formData.street} onChange={e=>setFormData({...formData, street: e.target.value})} className="input-dark" />
               <input type="text" placeholder="City" value={formData.city} onChange={e=>setFormData({...formData, city: e.target.value})} className="input-dark" />
               <input type="text" placeholder="Pincode" value={formData.pincode} onChange={e=>setFormData({...formData, pincode: e.target.value})} className="input-dark" />
             </div>}
 
             {formData.district && formData.vegetable && (
-              <div className="mt-5 p-4 rounded-2xl bg-blue-500/10 border border-blue-500/30 flex flex-wrap justify-between items-center gap-3 text-center">
+              <div className="p-4 rounded-2xl bg-blue-500/10 border border-blue-500/30 flex flex-wrap justify-between items-center gap-3 text-center">
                 <div className="text-left">
                   <h4 className="font-bold text-white text-sm">Equal Daily Farmer Pay Rate</h4>
                   <p className="text-[10px] text-blue-200/70">
-                    All {formData.district} farmers receive {procurementPrice !== null ? `₹${Math.round(procurementPrice)}/kg` : '--'} · Store price: {hubPrice !== null ? `₹${Math.round(hubPrice)}/kg` : '--'} (incl. Hub margin)
+                    All {formData.district} farmers receive {procurementPrice !== null ? `₹${Math.round(procurementPrice)}/kg` : '--'} · Store price: {hubPrice !== null ? `₹${Math.round(hubPrice)}/kg` : '--'}
                   </p>
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2.5">
                   {checkingPrice ? <Loader2 className="animate-spin text-blue-400" /> : (
                     <div className="text-right">
                       <div className="text-2xl font-black text-blue-400">₹{procurementPrice !== null ? Math.round(procurementPrice) : (predictedPrice !== null ? predictedPrice.toFixed(0) : '--')}<span className="text-xs ml-1">/kg</span></div>
@@ -456,6 +654,23 @@ export default function FarmerDetails() {
                       )}
                     </div>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const rate = procurementPrice !== null ? Math.round(procurementPrice) : Math.round(predictedPrice || 0);
+                      const vName = getVegLocalName(formData.vegetable, uiLang);
+                      speakText(
+                        uiLang === 'te-IN' ? `${vName} నేటి సమాన రైతు ధర కిలో ${rate} రూపాయలు.`
+                        : uiLang === 'hi-IN' ? `${vName} का आज का समान किसान दाम ${rate} रुपये प्रति किलो है।`
+                        : `${formData.vegetable} today's equal farmer rate is ${rate} rupees per kg.`,
+                        uiLang
+                      );
+                    }}
+                    className="p-2 rounded-xl bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 border border-blue-500/30 transition-all"
+                    title="Listen to rate"
+                  >
+                    <Volume2 className="w-4 h-4" />
+                  </button>
                   <button
                     type="button"
                     onClick={() => setTrendModal({ open: true, vegetable: formData.vegetable, district: formData.district })}
@@ -467,27 +682,43 @@ export default function FarmerDetails() {
               </div>
             )}
 
-            {formData.district && formData.vegetable && (
-              <div className="mt-5 p-4 rounded-2xl glass border-white/5 flex items-center justify-between">
-                <div className="flex items-center gap-3"><Navigation className="w-5 text-green-400" /><div><h4 className="font-bold text-white text-sm">GPS Location</h4><p className="text-[10px] text-slate-500">{location ? 'Locked and Verified' : 'Required for consumer map'}</p></div></div>
-                <button type="button" onClick={handleGetLocation} className="px-4 py-2 rounded-xl text-xs font-bold bg-green-500/10 text-green-400 border border-green-500/20">{locating ? <Loader2 className="animate-spin" /> : location ? '📍 Locked' : 'Get GPS'}</button>
-              </div>
-            )}
-            <button type="submit" disabled={loading || !!priceError} className="w-full mt-6 py-4 rounded-2xl font-black text-white bg-green-600 hover:bg-green-500 shadow-xl shadow-green-600/20 disabled:opacity-50 flex items-center justify-center gap-2">{loading ? <Loader2 className="animate-spin" /> : <Plus />} List Harvest</button>
+            <button type="submit" disabled={loading || !!priceError} className="w-full py-4 rounded-2xl font-black text-base text-white bg-green-600 hover:bg-green-500 shadow-xl shadow-green-600/20 disabled:opacity-50 flex items-center justify-center gap-2">{loading ? <Loader2 className="animate-spin" /> : <Plus />} {t.listButton}</button>
           </form>
         </div>
 
         <div className="rounded-3xl glass border-green-500/20 shadow-2xl overflow-hidden animate-slide-up" style={{ animationDelay: '200ms' }}>
-          <div className="p-6 bg-green-500/5 border-b border-green-500/10 flex justify-between items-center"><h2 className="text-lg font-black text-white flex items-center gap-2"><PackageOpen className="w-5 text-green-400" /> Your Active Listings</h2><span className="px-3 py-1 bg-green-500/10 border border-green-500/30 text-[10px] font-bold text-green-400 rounded-full">{crops.length} Listed</span></div>
+          <div className="p-6 bg-green-500/5 border-b border-green-500/10 flex justify-between items-center"><h2 className="text-lg font-black text-white flex items-center gap-2"><PackageOpen className="w-5 text-green-400" /> {t.tabInventory}</h2><span className="px-3 py-1 bg-green-500/10 border border-green-500/30 text-[10px] font-bold text-green-400 rounded-full">{crops.length} Listed</span></div>
           <div className="divide-y divide-white/5">
             {crops.length === 0 ? <div className="p-16 text-center opacity-30"><p>No crops listed.</p></div> : crops.map((c, i) => (
               <div key={c.id || i} className="p-5 flex items-center justify-between hover:bg-white/5 transition-all">
-                <div className="flex items-center gap-4"><div className="w-12 h-12 rounded-xl bg-green-500/20 flex items-center justify-center font-black text-green-400">{c.vegetable[0]}</div><div><h3 className="font-bold text-white text-sm flex items-center gap-1.5">
+                <div className="flex items-center gap-4">
+                  <div className="w-12 h-12 rounded-xl bg-green-500/15 border border-green-500/25 flex items-center justify-center text-2xl">{getVegEmoji(c.vegetable)}</div>
+                  <div>
+                    <h3 className="font-bold text-white text-sm flex items-center gap-1.5">
                       <span>{c.vegetable}</span>
                       {getVegTelugu(c.vegetable) && <span className="text-[11px] text-green-400 font-medium">({getVegTelugu(c.vegetable)})</span>}
-                    </h3><p className="text-[10px] text-slate-500">📍 {c.district}{predictions[c.id] !== undefined ? ` · AI Fair: ₹${predictions[c.id].toFixed(0)}/kg` : ''}</p></div></div>
+                    </h3>
+                    <p className="text-[10px] text-slate-500">📍 {c.district}{predictions[c.id] !== undefined ? ` · AI Fair: ₹${predictions[c.id].toFixed(0)}/kg` : ''}</p>
+                  </div>
+                </div>
                 <div className="flex flex-col items-end gap-2">
-                  <div className="flex gap-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const vName = getVegLocalName(c.vegetable, uiLang);
+                        speakText(
+                          uiLang === 'te-IN' ? `${vName}, ${c.quantity} కేజీలు, కిలో ${c.price} రూపాయలు.`
+                          : uiLang === 'hi-IN' ? `${vName}, ${c.quantity} किलो, दाम ${c.price} रुपये किलो।`
+                          : `${c.vegetable}, ${c.quantity} kg at ${c.price} rupees per kg.`,
+                          uiLang
+                        );
+                      }}
+                      className="p-1.5 rounded-lg bg-blue-500/15 text-blue-300 border border-blue-500/30 hover:bg-blue-500/25"
+                      title="Listen"
+                    >
+                      <Volume2 className="w-3.5 h-3.5" />
+                    </button>
                     <div className="flex items-center px-3 py-1 rounded-full bg-green-500/10 border border-green-500/25 text-[10px] font-bold text-green-300">Paid: ₹{c.price}/kg · Equal Rate</div>
                     <div className="flex border border-green-500/30 rounded-full overflow-hidden text-[10px] font-bold"><span className="px-3 py-1 bg-green-500/10 text-green-400">{c.quantity}kg</span><button onClick={()=>handleUpdate(c.id, {quantity: c.quantity+1})} className="px-2 bg-green-500/20">+</button><button onClick={()=>handleUpdate(c.id, {quantity: Math.max(1, c.quantity-1)})} className="px-2 bg-green-500/20">-</button></div>
                   </div>
@@ -509,7 +740,12 @@ export default function FarmerDetails() {
           </>
         )}
       </div>
-      <VoiceAssistant onCommand={handleVoiceCommand} contextDistrict={formData.district || 'Guntur'} />
+      <VoiceAssistant
+        onCommand={handleVoiceCommand}
+        contextDistrict={formData.district || 'Guntur'}
+        lang={uiLang}
+        onLangChange={changeUiLang}
+      />
 
       <PriceTrendModal
         isOpen={trendModal.open}

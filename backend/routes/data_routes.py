@@ -37,106 +37,164 @@ def set_state(**kwargs):
 class VoiceRequest(BaseModel):
     text: str
     context_district: str = "Guntur"
+    speech_lang: str = "en-IN"
 
-def parse_voice_command(text: str, context_district: str):
-    """
-    Primitive NLP to map voice text to actions.
-    """
-    text = text.lower()
-    
-    # Detect language (basic heuristic)
-    detected_lang = 'en'
-    if any(char for char in text if ord(char) > 127):
-        detected_lang = 'te' # Assume Telugu for AP context
-        text = translate_to_english(text)
+_VOICE_VEG_ALIASES = {
+    "Tomato": ["tomato", "tomatoes", "టమోటా", "టమాటా", "టమోటాలు", "टमाटर", "tamatar"],
+    "Onion": ["onion", "onions", "ఉల్లిపాయ", "ఉల్లి", "ఉల్లిపాయలు", "प्याज", "pyaj", "pyaz"],
+    "Potato": ["potato", "potatoes", "బంగాళాదుంప", "ఆలు", "आलू", "aloo", "alu"],
+    "Green Chilli": ["green chilli", "chilli", "chillies", "పచ్చిమిర్చి", "మిర్చి", "हरी मिर्च", "mirch", "mirchi"],
+    "Brinjal": ["brinjal", "eggplant", "వంకాయ", "వంకాయలు", "बैंगन", "baingan"],
+    "Okra": ["okra", "lady finger", "ladies finger", "బెండకాయ", "బెండకాయలు", "भिंडी", "bhindi"],
+    "Cabbage": ["cabbage", "క్యాబేజీ", "కోసు", "पत्ता गोभी", "patta gobhi"],
+    "Cauliflower": ["cauliflower", "కాలీఫ్లవర్", "గోబీ", "फूलगोभी", "phool gobhi"],
+    "Spinach": ["spinach", "పాలకూర", "पालक", "palak"],
+    "Bottle Gourd": ["bottle gourd", "gourd", "సొరకాయ", "ఆనపకాయ", "लौकी", "lauki"],
+    "Capsicum": ["capsicum", "bell pepper", "క్యాప్సికం", "शिमला मिर्च", "shimla mirch"],
+    "Cucumber": ["cucumber", "దోసకాయ", "దోస", "खीरा", "kheera"],
+    "Peas": ["peas", "బఠానీలు", "బఠానీ", "మటర్", "मटर", "matar"],
+    "Beans": ["beans", "బీన్స్", "फलियां", "phaliyan"],
+    "Radish": ["radish", "ముల్లంగి", "मूली", "mooli"],
+    "Ginger": ["ginger", "అల్లం", "अदरक", "adrak"],
+}
 
-    # 1. Prediction: "Price of tomato in 2 months"
-    pred_match = re.search(r'(predict|future|what will be) (?:the )?(?:price of )?(\w+)(?: in (\w+))?', text)
-    if pred_match:
-        veg = pred_match.group(2).capitalize()
-        dist = (pred_match.group(3) or context_district).capitalize()
-        speech = f"I'm opening the prediction tool for {veg} in {dist}."
-        return {
-            "intent": "predict",
-            "data": {"vegetable": veg, "district": dist},
-            "speech": translate_from_english(speech, detected_lang) if detected_lang != 'en' else speech
-        }
+_VOICE_DIST_ALIASES = {
+    "Visakhapatnam": ["visakhapatnam", "vizag", "విశాఖపట్నం", "వైజాగ్", "विशाखापत्तनम"],
+    "Vijayawada": ["vijayawada", "విజయవాడ", "विजयवाड़ा"],
+    "Guntur": ["guntur", "గుంటూరు", "गुंटूर"],
+    "Chittoor": ["chittoor", "చిత్తూరు", "चित्तूर"],
+    "Tirupati": ["tirupati", "తిరుపతి", "तिरुपति"],
+    "Kurnool": ["kurnool", "కర్నూలు", "కర్నూల్", "कुरनूल"],
+    "Anantapur": ["anantapur", "అనంతపురం", "अनंतपुर"],
+    "Kadapa": ["kadapa", "కడప", "कडप्पा"],
+    "Rajahmundry": ["rajahmundry", "రాజమండ్రి", "రాజమహేంద్రవరం", "राजमुंदरी"],
+    "Eluru": ["eluru", "ఏలూరు", "एलुरु"],
+    "Ongole": ["ongole", "ఒంగోలు", "ओंगोल"],
+    "Nellore": ["nellore", "నెల్లూరు", "नेल्लोर"],
+}
 
-    # 2. Get Price: "Price of onion in Guntur"
-    price_match = re.search(r'(price|cost|how much) of (\w+)(?: in (\w+))?', text)
-    if price_match:
-        veg_name = price_match.group(2).lower()
-        dist_name = (price_match.group(3) or context_district).lower()
-        
-        final_veg = veg_name.capitalize()
-        final_dist = dist_name.capitalize()
-        for v in _state.get("VEGETABLES", []):
-            if v.lower() == veg_name:
-                final_veg = v
-                break
-        
-        try:
-            prices_df = _state["prices_df"]
-            v_mask = prices_df['vegetable'].str.lower() == final_veg.lower()
-            d_mask = prices_df['district'].str.lower() == final_dist.lower()
-            veg_data = prices_df[v_mask & d_mask]
-            if not veg_data.empty and "date_dt" in veg_data.columns:
-                today_ts = pd.Timestamp.today().normalize()
-                up_to_today = veg_data[veg_data["date_dt"] <= today_ts]
-                if not up_to_today.empty:
-                    veg_data = up_to_today.sort_values("date_dt", ascending=False)
-            
-            if not veg_data.empty:
-                col = 'price_per_kg_inr' if 'price_per_kg_inr' in veg_data.columns else 'avg_price'
-                price = round(float(veg_data.iloc[0][col]), 1)
-                speech = f"The latest price for {final_veg} in {final_dist} is about {price} rupees per kg."
-                return {
-                    "intent": "get_price",
-                    "data": {"vegetable": final_veg, "district": final_dist, "price": price},
-                    "speech": translate_from_english(speech, detected_lang) if detected_lang != 'en' else speech
-                }
-        except: pass
-        fail_speech = f"I couldn't find a recent price for {final_veg} in {final_dist}."
-        return {
-            "intent": "get_price",
-            "speech": translate_from_english(fail_speech, detected_lang) if detected_lang != 'en' else fail_speech
-        }
+def _match_voice_entity(raw_lower: str, en_lower: str, alias_map: dict):
+    for canonical, aliases in alias_map.items():
+        for a in aliases:
+            if a in raw_lower or a in en_lower:
+                return canonical
+    return None
 
-    # 3. Navigate: "Go to settings"
-    nav_match = re.search(r'(go to|navigation|open|show|visit) (\w+)', text)
-    if nav_match:
-        page = nav_match.group(2).lower()
+def _localize_voice_msg(msg_en: str, msg_te: str, msg_hi: str, speech_lang: str, detected_lang: str) -> str:
+    sl = (speech_lang or "").lower()
+    if sl.startswith("te") or detected_lang == "te":
+        return msg_te
+    if sl.startswith("hi") or detected_lang == "hi":
+        return msg_hi
+    return msg_en
+
+def parse_voice_command(text: str, context_district: str, speech_lang: str = "en-IN"):
+    """Multilingual voice parser supporting English, Telugu, and Hindi for farmers & buyers."""
+    raw_text = (text or "").strip()
+    raw_lower = raw_text.lower()
+
+    detected_lang = "en"
+    if any("\u0c00" <= ch <= "\u0c7f" for ch in raw_text):
+        detected_lang = "te"
+    elif any("\u0900" <= ch <= "\u097f" for ch in raw_text):
+        detected_lang = "hi"
+
+    en_text = raw_lower
+    if any(ord(ch) > 127 for ch in raw_text):
+        translated = translate_to_english(raw_text)
+        if translated:
+            en_text = translated.lower()
+
+    matched_veg = _match_voice_entity(raw_lower, en_text, _VOICE_VEG_ALIASES)
+    matched_dist = _match_voice_entity(raw_lower, en_text, _VOICE_DIST_ALIASES) or context_district or "Guntur"
+    qty_match = re.search(r"(\d+(?:\.\d+)?)\s*(?:kg|kilo|kgs|kilograms|కేజీ|కేజీల|కిలో|కిలోల|किलो)?", raw_lower)
+    qty_val = float(qty_match.group(1)) if qty_match else None
+
+    is_price_query = any(w in raw_lower or w in en_text for w in ["price", "cost", "rate", "how much", "ధర", "రేటు", "ఎంత", "दाम", "भाव", "कितना", "predict", "future", "forecast"])
+    is_nav_query = any(w in en_text for w in ["go to", "open", "visit", "navigate", "dashboard", "settings", "market"])
+    is_cart_query = any(w in en_text for w in ["cart", "buy", "purchase", "order"])
+    is_add_crop = any(w in raw_lower or w in en_text for w in ["add", "list", "sell", "harvest", "crop", "వేయండి", "అమ్ము", "జోడించు", "लिस्ट", "बेच", "जोड़", "डाल"])
+
+    # 1. Prediction or Price Check
+    if is_price_query and matched_veg:
+        proc_p = _get_procurement_price(matched_veg, matched_dist) or 30.0
+        hub_p = _get_hub_price(matched_veg, matched_dist) or _compute_hub_price(proc_p)
+        if "predict" in en_text or "future" in en_text or "forecast" in en_text:
+            speech = _localize_voice_msg(
+                f"Opening forecast for {matched_veg} in {matched_dist}. Today's farmer rate is {int(proc_p)} rupees per kg.",
+                f"{matched_dist} లో {matched_veg} ధర అంచనా చూపిస్తున్నాను. నేటి రైతు ధర కిలో {int(proc_p)} రూపాయలు.",
+                f"{matched_dist} में {matched_veg} का दाम अनुमान खोल रहा हूँ। आज का किसान रेट {int(proc_p)} रुपये किलो है।",
+                speech_lang, detected_lang
+            )
+            return {"intent": "predict", "data": {"vegetable": matched_veg, "district": matched_dist, "procurement_price": proc_p}, "speech": speech}
+        speech = _localize_voice_msg(
+            f"Today's equal farmer rate for {matched_veg} in {matched_dist} is {int(proc_p)} rupees per kg. Store price is {int(hub_p)} rupees per kg.",
+            f"{matched_dist} లో నేటి {matched_veg} సమాన రైతు ధర కిలో {int(proc_p)} రూపాయలు.",
+            f"{matched_dist} में आज {matched_veg} का समान किसान रेट {int(proc_p)} रुपये प्रति किलो है।",
+            speech_lang, detected_lang
+        )
+        return {"intent": "get_price", "data": {"vegetable": matched_veg, "district": matched_dist, "price": proc_p, "hub_price": hub_p}, "speech": speech}
+
+    # 2. Navigation
+    if is_nav_query and not is_add_crop:
         mapping = {"home": "/", "dashboard": "/farmer/details", "details": "/farmer/details", "settings": "/settings", "profile": "/settings", "market": "/home"}
-        target = mapping.get(page, "/farmer/details")
-        speech = f"Sure, opening {page}."
+        target = "/farmer/details"
+        page_label = "dashboard"
+        for k, v in mapping.items():
+            if k in en_text:
+                target = v
+                page_label = k
+                break
+        speech = _localize_voice_msg(
+            f"Opening {page_label}.",
+            f"{page_label} తెరుస్తున్నాను.",
+            f"{page_label} खोल रहा हूँ।",
+            speech_lang, detected_lang
+        )
+        return {"intent": "navigate", "data": {"path": target}, "speech": speech}
+
+    # 3. Consumer Add to Cart
+    if is_cart_query and matched_veg and not is_add_crop:
+        speech = _localize_voice_msg(
+            f"Opened market for {matched_veg}.",
+            f"{matched_veg} మార్కెట్ తెరిచాను.",
+            f"{matched_veg} मार्केट खोला गया है।",
+            speech_lang, detected_lang
+        )
+        return {"intent": "add_to_cart", "data": {"vegetable": matched_veg}, "speech": speech}
+
+    # 4. Farmer Add Crop (explicit verb OR mentions vegetable/quantity directly)
+    if is_add_crop or matched_veg or (qty_val is not None and qty_val > 0):
+        proc_p = _get_procurement_price(matched_veg, matched_dist) if matched_veg else None
+        speech = _localize_voice_msg(
+            f"Prepared {matched_veg or 'crop'} listing in {matched_dist}.",
+            f"{matched_dist} లో పంట వివరాలు సిద్ధం చేశాను.",
+            f"{matched_dist} के लिए फसल विवरण तैयार हैं।",
+            speech_lang, detected_lang
+        )
         return {
-            "intent": "navigate",
-            "data": {"path": target},
-            "speech": translate_from_english(speech, detected_lang) if detected_lang != 'en' else speech
+            "intent": "add_crop",
+            "data": {
+                "vegetable": matched_veg or "",
+                "quantity": qty_val or 0,
+                "district": matched_dist,
+                "price": proc_p or 0,
+            },
+            "speech": speech,
         }
-        
-    # 4. Add to Cart: "Add tomato to cart"
-    if "cart" in text or "buy" in text or "purchase" in text:
-        veg_match = re.search(r'(?:buy|purchase|add)\s*(?:\d+)?\s*(?:kg)?\s*(?:of)?\s+([A-Za-z]+)', text)
-        found_veg = "vegetable"
-        if veg_match: found_veg = veg_match.group(1).capitalize()
-        speech = f"Opened cart for {found_veg}."
-        return {
-            "intent": "add_to_cart",
-            "data": {"vegetable": found_veg},
-            "speech": translate_from_english(speech, detected_lang) if detected_lang != 'en' else speech
-        }
-    
+
     # Fallback
-    speech = "I didn't quite catch that. You can say: 'Price of onion in Guntur' or 'Go to settings'."
-    return {
-        "intent": "unknown",
-        "speech": translate_from_english(speech, detected_lang) if detected_lang != 'en' else speech
-    }
+    speech = _localize_voice_msg(
+        "Say something like: Tomato 50 kg, or Price of onion in Guntur.",
+        "దయచేసి ఇలా చెప్పండి: టమోటా 50 కేజీలు, లేదా గుంటూరులో ఉల్లిపాయ ధర.",
+        "कृपया बोलें: टमाटर 50 किलो, या गुंटूर में प्याज का दाम।",
+        speech_lang, detected_lang
+    )
+    return {"intent": "unknown", "speech": speech}
 
 @router.post("/voice-command")
 def api_voice_command(req: VoiceRequest):
-    result = parse_voice_command(req.text, req.context_district)
+    result = parse_voice_command(req.text, req.context_district, req.speech_lang)
     return {"success": True, **result}
 
 @router.get("/model-info")
