@@ -10,6 +10,14 @@ _file_lock = threading.Lock()
 _cache_lock = threading.Lock()
 _mem_cache: dict[str, Any] = {}
 conn = None
+last_db_error: str = ""
+
+def _sanitize_err(err: Exception) -> str:
+    msg = str(err or "")
+    # Mask any credential/password substrings if present
+    import re
+    msg = re.sub(r"://[^@]+@", "://***:***@", msg)
+    return f"{type(err).__name__}: {msg[:180]}"
 
 def _build_conn_candidates(raw_url: str) -> list[str]:
     if not raw_url:
@@ -27,8 +35,9 @@ def _build_conn_candidates(raw_url: str) -> list[str]:
     return [f"{url}{sep}sslmode=require", f"{url}{sep}sslmode=prefer", url]
 
 def get_connection(force_reconnect: bool = False):
-    global conn
+    global conn, last_db_error
     if not DATABASE_URL:
+        last_db_error = "DATABASE_URL not set"
         return None
     if not force_reconnect and conn is not None and not conn.closed:
         return conn
@@ -54,12 +63,14 @@ def get_connection(force_reconnect: bool = False):
                     )
                 """)
             conn = candidate
+            last_db_error = ""
             print("[DB Helper] Connected/Reconnected to PostgreSQL. Table json_store ready.")
             return conn
         except Exception as e:
             last_err = e
 
-    print(f"[DB Helper] PostgreSQL connection failed: {last_err}. Falling back to file storage.")
+    last_db_error = _sanitize_err(last_err) if last_err else "Unknown connection failure"
+    print(f"[DB Helper] PostgreSQL connection failed: {last_db_error}. Falling back to file storage.")
     conn = None
     return None
 

@@ -143,11 +143,18 @@ def root():
 @app.get("/health")
 def health():
     try:
-        from .db_helper import get_connection, DATABASE_URL
+        from . import db_helper
     except ImportError:
-        from db_helper import get_connection, DATABASE_URL
-    db_ok = bool(DATABASE_URL and get_connection() is not None)
-    return {"status": "ok", "storage": "postgresql" if db_ok else "file"}
+        import db_helper
+    db_ok = bool(db_helper.DATABASE_URL and db_helper.get_connection() is not None)
+    resp = {
+        "status": "ok",
+        "storage": "postgresql" if db_ok else "file",
+        "db_configured": bool(db_helper.DATABASE_URL),
+    }
+    if not db_ok and db_helper.last_db_error:
+        resp["db_error"] = db_helper.last_db_error
+    return resp
 
 if __name__ == "__main__":
     import uvicorn
