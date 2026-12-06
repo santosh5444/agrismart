@@ -20,6 +20,7 @@ export default function FarmerDetails() {
   const [fetching, setFetching] = useState(true);
   const [formData, setFormData] = useState({ district: '', vegetable: '', quantity: '', price: '', street: '', city: '', pincode: '' });
   const [predictedPrice, setPredictedPrice] = useState<number | null>(null);
+  const [procurementPrice, setProcurementPrice] = useState<number | null>(null);
   const [hubPrice, setHubPrice] = useState<number | null>(null);
   const [checkingPrice, setCheckingPrice] = useState(false);
   const [priceError, setPriceError] = useState<string | null>(null);
@@ -137,25 +138,26 @@ export default function FarmerDetails() {
           const now = new Date();
           const res = await api.post('/predict-price', { vegetable: formData.vegetable, district: formData.district, month: now.getMonth() + 1, year: now.getFullYear() });
           if (res.data.success) {
+            const procRate = res.data.procurement_price ?? Math.max(1, Math.round(res.data.latest_price ?? res.data.predicted_price));
             setPredictedPrice(res.data.predicted_price);
-            setHubPrice(res.data.hub_price ?? Math.max(1, Math.round(res.data.latest_price ?? res.data.predicted_price)));
+            setProcurementPrice(procRate);
+            setHubPrice(res.data.hub_price ?? procRate);
+            setFormData(prev => ({ ...prev, price: String(Math.round(procRate)) }));
           }
         } catch {} finally { setCheckingPrice(false); }
-      } else { setPredictedPrice(null); setHubPrice(null); }
+      } else { setPredictedPrice(null); setProcurementPrice(null); setHubPrice(null); }
     };
     fetchPrediction();
   }, [formData.district, formData.vegetable]);
 
   useEffect(() => {
-    const cap = hubPrice !== null ? Math.round(hubPrice) : (predictedPrice !== null ? Math.round(predictedPrice) : null);
-    if (cap !== null && formData.price) {
+    if (procurementPrice === null && formData.price) {
       const p = parseFloat(formData.price);
-      const minAllowed = Math.max(1, cap - 15);
-      if (p < minAllowed || p > cap) {
-        setPriceError(`⚠️ Ask price must be between ₹${minAllowed} and the daily Hub Rate ₹${cap}/kg`);
+      if (isNaN(p) || p <= 0) {
+        setPriceError('⚠️ Price must be greater than ₹0/kg');
       } else { setPriceError(null); }
     } else { setPriceError(null); }
-  }, [formData.price, predictedPrice, hubPrice]);
+  }, [formData.price, procurementPrice]);
 
   const handleGetLocation = () => {
     if (!navigator.geolocation) return;
@@ -427,7 +429,7 @@ export default function FarmerDetails() {
               <div className="space-y-2"><label className="text-sm font-bold flex items-center gap-1.5 text-green-300/80"><MapPin className="w-4" /> District</label><select required value={formData.district} onChange={e=>setFormData({...formData, district: e.target.value})} style={selectStyle}><option value="">Select...</option>{districts.map(d=><option key={d.district} value={d.district}>{d.district}</option>)}</select></div>
               <div className="space-y-2"><label className="text-sm font-bold flex items-center gap-1.5 text-green-300/80"><PackageOpen className="w-4" /> Vegetable</label><select required value={formData.vegetable} onChange={e=>setFormData({...formData, vegetable: e.target.value})} style={selectStyle}><option value="">Select...</option>{vegetables.map(v=><option key={v} value={v}>{v} {getVegTelugu(v) ? `(${getVegTelugu(v)})` : ''}</option>)}</select></div>
               <div className="space-y-2"><label className="text-sm font-bold flex items-center gap-1.5 text-green-300/80"><Scale className="w-4" /> Quantity (kg)</label><input type="number" required min="1" value={formData.quantity} onChange={e=>setFormData({...formData, quantity: e.target.value})} className="input-dark" /></div>
-              <div className="space-y-2"><label className="text-sm font-bold flex items-center gap-1.5 text-green-300/80"><IndianRupee className="w-4" /> Price (₹/kg)</label><input type="number" required min="1" value={formData.price} onChange={e=>setFormData({...formData, price: e.target.value})} className={`input-dark ${priceError ? 'border-red-500' : ''}`} /></div>
+              <div className="space-y-2"><label className="text-sm font-bold flex items-center gap-1.5 text-green-300/80"><IndianRupee className="w-4" /> Equal Pay Rate (₹/kg)</label><input type="number" required min="1" readOnly={procurementPrice !== null} placeholder="Auto-set rate" value={formData.price} onChange={e=>setFormData({...formData, price: e.target.value})} className={`input-dark ${procurementPrice !== null ? 'opacity-80 cursor-not-allowed border-green-500/30' : ''} ${priceError ? 'border-red-500' : ''}`} /></div>
             </div>
             {priceError && <p className="text-[10px] text-red-400 mt-1">{priceError}</p>}
             <button type="button" onClick={()=>setShowAdvanced(!showAdvanced)} className="mt-4 text-[10px] font-bold uppercase tracking-widest text-green-500/60 hover:text-green-400">{showAdvanced ? '− Hide Address' : '+ Add Address'}</button>
@@ -440,15 +442,15 @@ export default function FarmerDetails() {
             {formData.district && formData.vegetable && (
               <div className="mt-5 p-4 rounded-2xl bg-blue-500/10 border border-blue-500/30 flex flex-wrap justify-between items-center gap-3 text-center">
                 <div className="text-left">
-                  <h4 className="font-bold text-white text-sm">Daily Hub Rate & AI Market Forecast</h4>
-                  <p className="text-[10px] text-blue-200/60">
-                    Fixed consumer rate in {formData.district}: {hubPrice !== null ? `₹${Math.round(hubPrice)}/kg` : '--'}
+                  <h4 className="font-bold text-white text-sm">Equal Daily Farmer Pay Rate</h4>
+                  <p className="text-[10px] text-blue-200/70">
+                    All {formData.district} farmers receive {procurementPrice !== null ? `₹${Math.round(procurementPrice)}/kg` : '--'} · Store price: {hubPrice !== null ? `₹${Math.round(hubPrice)}/kg` : '--'} (incl. Hub margin)
                   </p>
                 </div>
                 <div className="flex items-center gap-3">
                   {checkingPrice ? <Loader2 className="animate-spin text-blue-400" /> : (
                     <div className="text-right">
-                      <div className="text-2xl font-black text-blue-400">₹{hubPrice !== null ? Math.round(hubPrice) : (predictedPrice !== null ? predictedPrice.toFixed(0) : '--')}<span className="text-xs ml-1">/kg</span></div>
+                      <div className="text-2xl font-black text-blue-400">₹{procurementPrice !== null ? Math.round(procurementPrice) : (predictedPrice !== null ? predictedPrice.toFixed(0) : '--')}<span className="text-xs ml-1">/kg</span></div>
                       {predictedPrice !== null && (
                         <div className="text-[10px] text-slate-400">AI Est: ₹{predictedPrice.toFixed(1)}/kg</div>
                       )}
@@ -486,7 +488,7 @@ export default function FarmerDetails() {
                     </h3><p className="text-[10px] text-slate-500">📍 {c.district}{predictions[c.id] !== undefined ? ` · AI Fair: ₹${predictions[c.id].toFixed(0)}/kg` : ''}</p></div></div>
                 <div className="flex flex-col items-end gap-2">
                   <div className="flex gap-2">
-                    <div className="flex border border-yellow-500/30 rounded-full overflow-hidden text-[10px] font-bold"><span className="px-3 py-1 bg-yellow-500/10 text-yellow-300">₹{c.price}/kg</span><button onClick={()=>handleUpdate(c.id, {price: c.price+1})} className="px-2 bg-yellow-500/20">+</button><button onClick={()=>handleUpdate(c.id, {price: Math.max(1, c.price-1)})} className="px-2 bg-yellow-500/20">-</button></div>
+                    <div className="flex items-center px-3 py-1 rounded-full bg-green-500/10 border border-green-500/25 text-[10px] font-bold text-green-300">Paid: ₹{c.price}/kg · Equal Rate</div>
                     <div className="flex border border-green-500/30 rounded-full overflow-hidden text-[10px] font-bold"><span className="px-3 py-1 bg-green-500/10 text-green-400">{c.quantity}kg</span><button onClick={()=>handleUpdate(c.id, {quantity: c.quantity+1})} className="px-2 bg-green-500/20">+</button><button onClick={()=>handleUpdate(c.id, {quantity: Math.max(1, c.quantity-1)})} className="px-2 bg-green-500/20">-</button></div>
                   </div>
                   <div className="flex items-center gap-3">

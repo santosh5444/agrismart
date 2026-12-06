@@ -204,29 +204,43 @@ prod_agg = (
 
 vegs_df = price_agg.merge(prod_agg, on=["vegetable", "district"], how="left")
 
-_HUB_PRICE_MAP = {}
-_VEG_HUB_FALLBACK = {}
+_PROCUREMENT_PRICE_MAP = {}
+_VEG_PROCUREMENT_FALLBACK = {}
+
+def compute_consumer_hub_price(procurement_price: float) -> float:
+    """Apply AgriSmart mediator retail margin (+12%, min ₹3/kg) cleanly rounded to whole rupees."""
+    base = max(1, round(float(procurement_price)))
+    margin = max(3, round(base * 0.12))
+    return float(base + margin)
+
 if not vegs_df.empty and "latest_price" in vegs_df.columns:
     for _, _row in vegs_df.iterrows():
         _v = str(_row["vegetable"]).strip().lower()
         _d = str(_row["district"]).strip().lower()
         _lp = _row["latest_price"]
         if pd.notna(_lp):
-            _HUB_PRICE_MAP[(_v, _d)] = float(max(1, round(float(_lp))))
+            _PROCUREMENT_PRICE_MAP[(_v, _d)] = float(max(1, round(float(_lp))))
     for _v, _grp in vegs_df.groupby(vegs_df["vegetable"].str.strip().str.lower()):
         _mean_p = _grp["latest_price"].mean()
         if pd.notna(_mean_p):
-            _VEG_HUB_FALLBACK[_v] = float(max(1, round(float(_mean_p))))
+            _VEG_PROCUREMENT_FALLBACK[_v] = float(max(1, round(float(_mean_p))))
 
-def get_hub_price(vegetable: str, district: str = "") -> Optional[float]:
-    """Return fixed daily whole-rupee AgriSmart Hub price anchored to latest market data."""
+def get_procurement_price(vegetable: str, district: str = "") -> Optional[float]:
+    """Return fixed equal daily farmer procurement rate anchored to latest market data."""
     v = str(vegetable or "").strip().lower()
     d = str(district or "").strip().lower()
     if not v:
         return None
-    if d and (v, d) in _HUB_PRICE_MAP:
-        return _HUB_PRICE_MAP[(v, d)]
-    return _VEG_HUB_FALLBACK.get(v)
+    if d and (v, d) in _PROCUREMENT_PRICE_MAP:
+        return _PROCUREMENT_PRICE_MAP[(v, d)]
+    return _VEG_PROCUREMENT_FALLBACK.get(v)
+
+def get_hub_price(vegetable: str, district: str = "") -> Optional[float]:
+    """Return fixed daily consumer AgriSmart Hub retail price (procurement rate + hub margin)."""
+    proc_p = get_procurement_price(vegetable, district)
+    if proc_p is None:
+        return None
+    return compute_consumer_hub_price(proc_p)
 
 # ── District lookup (name → lat/lon) ──────────────────────────────────────
 district_lookup = (

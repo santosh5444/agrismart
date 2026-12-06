@@ -11,11 +11,19 @@ from typing import Optional, List
 try:
     from ..db_helper import db_load, db_save
     from ..auth import decode_token
-    from ..data_loader import get_hub_price as _get_hub_price
+    from ..data_loader import (
+        get_hub_price as _get_hub_price,
+        get_procurement_price as _get_procurement_price,
+        compute_consumer_hub_price as _compute_hub_price,
+    )
 except ImportError:
     from db_helper import db_load, db_save
     from auth import decode_token
-    from data_loader import get_hub_price as _get_hub_price
+    from data_loader import (
+        get_hub_price as _get_hub_price,
+        get_procurement_price as _get_procurement_price,
+        compute_consumer_hub_price as _compute_hub_price,
+    )
 
 router = APIRouter(prefix="/api/farmer")
 
@@ -86,22 +94,18 @@ class FarmerDetailsRequest(BaseModel):
 
 @router.post("/details")
 def submit_farmer_details(req: FarmerDetailsRequest, authorization: Optional[str] = Header(None)):
-    if req.price <= 0 or req.quantity <= 0 or not req.vegetable or not req.district:
+    proc_rate = _get_procurement_price(req.vegetable, req.district)
+    effective_price = float(proc_rate) if proc_rate is not None else float(req.price or 0)
+    if effective_price <= 0 or req.quantity <= 0 or not req.vegetable or not req.district:
         return {"success": False, "message": "Invalid listing data. Price and quantity must be positive."}
         
     if not _verify_farmer_auth(authorization, req.farmer_id, req.mobile):
         return {"success": False, "message": "Unauthorized farmer operation"}
 
-    hub_cap = _get_hub_price(req.vegetable, req.district)
-    if hub_cap is not None and float(req.price) > float(hub_cap):
-        return {
-            "success": False,
-            "message": f"Price cannot exceed today's AgriSmart Hub Rate of ₹{int(hub_cap)}/kg for {req.vegetable} in {req.district}."
-        }
-
     with _db_lock:
         crops = _load_crops()
         entry = req.dict()
+        entry["price"] = effective_price
         entry["id"] = entry.get("id") or str(uuid.uuid4())
         
         # Auth lookup fallback
@@ -118,25 +122,24 @@ def submit_farmer_details(req: FarmerDetailsRequest, authorization: Optional[str
 
         crops.append(entry)
         _save_crops(crops)
-        return {"success": True, "message": "Crop details saved successfully", "entry": entry}
+        return {"success": True, "message": "Crop details saved at equal Hub Procurement Rate", "entry": entry}
 
 @router.put("/crops/{crop_id}")
 def update_crop(crop_id: str, req: FarmerDetailsRequest, authorization: Optional[str] = Header(None)):
     if not _verify_farmer_auth(authorization, req.farmer_id, req.mobile):
         return {"success": False, "message": "Unauthorized farmer operation"}
 
-    hub_cap = _get_hub_price(req.vegetable, req.district)
-    if hub_cap is not None and float(req.price) > float(hub_cap):
-        return {
-            "success": False,
-            "message": f"Price cannot exceed today's AgriSmart Hub Rate of ₹{int(hub_cap)}/kg for {req.vegetable} in {req.district}."
-        }
+    proc_rate = _get_procurement_price(req.vegetable, req.district)
+    effective_price = float(proc_rate) if proc_rate is not None else float(req.price or 0)
+    if effective_price <= 0 or req.quantity <= 0:
+        return {"success": False, "message": "Invalid listing data. Quantity and price must be positive."}
 
     with _db_lock:
         crops = _load_crops()
         for i, c in enumerate(crops):
             if c.get("id") == crop_id and _matches_farmer(c, req.farmer_id, req.mobile):
                 updated = req.dict()
+                updated["price"] = effective_price
                 updated["id"] = crop_id
                 updated["farmer_id"] = req.farmer_id
                 crops[i] = updated
@@ -160,7 +163,14 @@ def delete_crop(crop_id: str, farmer_id: str = "", mobile: str = "", authorizati
 @router.get("/crops")
 def get_farmer_crops(farmer_id: str = "", mobile: str = ""):
     crops = _load_crops()
-    farmer_crops = [c for c in crops if _matches_farmer(c, farmer_id, mobile)]
+    farmer_crops = []
+    for c in crops:
+        if _matches_farmer(c, farmer_id, mobile):
+            c_copy = dict(c)
+            proc_rate = _get_procurement_price(c_copy.get("vegetable", ""), c_copy.get("district", ""))
+            if proc_rate is not None:
+                c_copy["price"] = float(proc_rate)
+            farmer_crops.append(c_copy)
     return {"success": True, "crops": farmer_crops}
 
 @router.get("/all-crops")
@@ -335,10 +345,12 @@ def _resolve_checkout_allocations(req: CheckoutRequest, crops: list):
 
             total_val = sum(float(cand[3].get("price", item.price_per_kg)) * cand[4] for cand in candidates)
             hub_dist = target_dist or req_dist or (candidates[0][3].get("district", "") if candidates else "")
+            proc_p = _get_procurement_price(target_veg, hub_dist)
             hub_p = _get_hub_price(target_veg, hub_dist)
-            consumer_unit_price = float(hub_p) if hub_p is not None else float(max(1, round(total_val / pool_avail)))
+            equal_farmer_rate = float(proc_p) if proc_p is not None else float(max(1, round(total_val / pool_avail)))
+            consumer_unit_price = float(hub_p) if hub_p is not None else float(_compute_hub_price(equal_farmer_rate))
 
-            candidates.sort(key=lambda x: (x[0], x[1], x[2]))
+            candidates.sort(key=lambda x: (round(x[0], 1), -x[4], x[2]))
             remaining = qty_needed
             for _, _, cid, c, avail in candidates:
                 if remaining <= 1e-9:
@@ -346,8 +358,7 @@ def _resolve_checkout_allocations(req: CheckoutRequest, crops: list):
                 take = min(avail, remaining)
                 available_qty[cid] -= take
                 remaining = round(remaining - take, 6)
-                farmer_unit_price = float(c.get("price", consumer_unit_price))
-                allocations.append((c, round(take, 4), consumer_unit_price, farmer_unit_price))
+                allocations.append((c, round(take, 4), consumer_unit_price, equal_farmer_rate))
         else:
             cid = str(item.product_id)
             c = crop_map.get(cid)
@@ -370,9 +381,10 @@ def _resolve_checkout_allocations(req: CheckoutRequest, crops: list):
                     return None, f"Home delivery only available within same district. {c.get('vegetable')} is in {c.get('district')}."
 
             available_qty[cid] -= qty_needed
-            farmer_unit_price = float(c.get("price", item.price_per_kg))
+            proc_p = _get_procurement_price(c.get("vegetable", ""), c.get("district", ""))
             hub_p = _get_hub_price(c.get("vegetable", ""), c.get("district", ""))
-            consumer_unit_price = float(hub_p) if hub_p is not None else farmer_unit_price
+            farmer_unit_price = float(proc_p) if proc_p is not None else float(c.get("price", item.price_per_kg))
+            consumer_unit_price = float(hub_p) if hub_p is not None else float(_compute_hub_price(farmer_unit_price))
             allocations.append((c, qty_needed, consumer_unit_price, farmer_unit_price))
 
     return allocations, None
@@ -399,11 +411,13 @@ def checkout_confirm(req: CheckoutRequest):
 
         order_items = []
         subtotal = 0.0
+        total_farmer_payout = 0.0
         for c, take_qty, unit_price, farmer_unit_price in allocations:
             c["quantity"] = max(0.0, round(float(c.get("quantity", 0)) - take_qty, 4))
             line_total = round(unit_price * take_qty, 2)
             farmer_payout = round(farmer_unit_price * take_qty, 2)
             subtotal += line_total
+            total_farmer_payout += farmer_payout
             order_items.append({
                 "product_id": str(c.get("id")),
                 "vegetable": c.get("vegetable", "Vegetable"),
@@ -423,6 +437,7 @@ def checkout_confirm(req: CheckoutRequest):
         delivery_fee = 0.0 if subtotal >= 199 else 20.0
         platform_fee = 5.0
         total_amount = round(subtotal + delivery_fee + platform_fee, 2)
+        hub_margin = round((subtotal - total_farmer_payout) + platform_fee, 2)
 
         pay_code = (req.payment_method or "cod").strip().lower()
         payment_method_label = "UPI (Instant)" if pay_code == "upi" else "Cash on Delivery"
@@ -456,6 +471,7 @@ def checkout_confirm(req: CheckoutRequest):
             "delivery_fee": delivery_fee,
             "platform_fee": platform_fee,
             "total_amount": total_amount,
+            "hub_margin": hub_margin,
             "status": "pending",
             "tracking": {
                 "rider_name": rider["name"],

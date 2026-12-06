@@ -173,8 +173,7 @@ def seed_db():
                     pincode = f"522{random.randint(100, 999)}"
                     latest_p, latest_dt = get_latest_price(veg["name"], dist["name"])
                     market_price = latest_p if latest_p is not None else float(veg["price"])
-                    hub_cap = float(max(1, round(market_price)))
-                    farm_price = min(hub_cap, round(max(10.0, market_price - random.uniform(0.0, 2.0)), 1))
+                    farm_price = float(max(1, round(market_price)))
                     
                     crops.append({
                         "id": str(uuid.uuid4()),
@@ -211,9 +210,9 @@ def seed_db():
             is_seeded_crop = bool(c.get("seeded")) or (
                 c.get("farmer_id") in seeded_farmer_ids and c.get("price") == static_defaults.get(veg_name)
             )
-            hub_cap = float(max(1, round(latest_p)))
-            if (is_seeded_crop and c.get("price_date") != latest_dt) or (is_seeded_crop and float(c.get("price", 0) or 0) > hub_cap):
-                c["price"] = min(hub_cap, round(max(10.0, latest_p - random.uniform(0.0, 2.0)), 1))
+            proc_rate = float(max(1, round(latest_p)))
+            if (is_seeded_crop and c.get("price_date") != latest_dt) or (is_seeded_crop and float(c.get("price", 0) or 0) != proc_rate):
+                c["price"] = proc_rate
                 c["seeded"] = True
                 c["price_date"] = latest_dt
                 updated = True

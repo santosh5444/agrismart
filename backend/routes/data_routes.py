@@ -9,10 +9,18 @@ from pydantic import BaseModel
 
 try:
     from ..translation_utils import translate_from_english, translate_to_english
-    from ..data_loader import get_hub_price as _get_hub_price
+    from ..data_loader import (
+        get_hub_price as _get_hub_price,
+        get_procurement_price as _get_procurement_price,
+        compute_consumer_hub_price as _compute_hub_price,
+    )
 except ImportError:
     from translation_utils import translate_from_english, translate_to_english
-    from data_loader import get_hub_price as _get_hub_price
+    from data_loader import (
+        get_hub_price as _get_hub_price,
+        get_procurement_price as _get_procurement_price,
+        compute_consumer_hub_price as _compute_hub_price,
+    )
 
 router = APIRouter(prefix="/api")
 
@@ -174,7 +182,8 @@ def predict_price_api(req: PredictRequest):
     avg_area = float(row["avg_area"].iloc[0]) if not row.empty else 2000.0
     latest_price = round(float(row["latest_price"].iloc[0]), 2) if (not row.empty and "latest_price" in row.columns) else round(float(row["avg_price"].iloc[0]), 2) if not row.empty else 35.0
     latest_date = str(row["latest_date"].iloc[0])[:10] if (not row.empty and "latest_date" in row.columns) else now.isoformat()
-    hub_price = float(_get_hub_price(vegetable, district) or max(1, round(latest_price)))
+    proc_price = float(_get_procurement_price(vegetable, district) or max(1, round(latest_price)))
+    hub_price = float(_get_hub_price(vegetable, district) or _compute_hub_price(proc_price))
 
     cache_key = (vegetable.strip().lower(), district.strip().lower(), month, year)
     if cache_key in _prediction_cache:
@@ -184,6 +193,7 @@ def predict_price_api(req: PredictRequest):
             "predicted_price": cached["predicted_price"],
             "next_month_price": cached["next_month_price"],
             "latest_price": latest_price,
+            "procurement_price": proc_price,
             "hub_price": hub_price,
             "as_of_date": latest_date,
             "vegetable": vegetable,
@@ -198,6 +208,7 @@ def predict_price_api(req: PredictRequest):
             "predicted_price": latest_price,
             "next_month_price": latest_price,
             "latest_price": latest_price,
+            "procurement_price": proc_price,
             "hub_price": hub_price,
             "as_of_date": latest_date,
             "vegetable": vegetable,
@@ -216,6 +227,7 @@ def predict_price_api(req: PredictRequest):
         "predicted_price": price,
         "next_month_price": next_price,
         "latest_price": latest_price,
+        "procurement_price": proc_price,
         "hub_price": hub_price,
         "as_of_date": latest_date,
         "vegetable": vegetable,
@@ -391,9 +403,9 @@ def get_vegetables(
         if hub_p is not None:
             avg_price = float(hub_p)
         elif total_qty > 0:
-            avg_price = float(max(1, round(p["weighted_sum"] / total_qty)))
+            avg_price = float(_compute_hub_price(p["weighted_sum"] / total_qty))
         else:
-            avg_price = float(max(1, round(sum(p["fallback_prices"]) / max(1, len(p["fallback_prices"])))))
+            avg_price = float(_compute_hub_price(sum(p["fallback_prices"]) / max(1, len(p["fallback_prices"]))))
         farm_count = len(p["farmer_ids"])
         filtered.append({
             "id": f"pool::{p['district']}::{p['vegetable']}",
