@@ -16,7 +16,7 @@ import toast from 'react-hot-toast';
 import { calculateDistance } from '../utils/distance';
 
 interface Recommendation { vegetable: string; district: string; lat: number; lon: number; avg_price: number; predicted_price: number; }
-interface SearchResult { id?: string; farmer_name?: string; mobile?: string; land_acres?: number; vegetable: string; district: string; lat?: number; lon?: number; avg_price: number; quantity?: number; farmer_id?: string; }
+interface SearchResult { id?: string; farmer_name?: string; mobile?: string; land_acres?: number; vegetable: string; district: string; lat?: number; lon?: number; avg_price: number; quantity?: number; farmer_id?: string; farm_count?: number; is_pool?: boolean; }
 
 const VEG_EMOJIS: Record<string, string> = {
   Tomato: '🍅', Onion: '🧅', Carrot: '🥕', Brinjal: '🍆', Capsicum: '🫑',
@@ -215,6 +215,7 @@ export default function HomePage() {
       quantity: Number(i.quantity),
       price_per_kg: Number(i.price),
       vegetable: i.vegetable,
+      district: i.district,
     })),
     delivery_type: 'home_delivery',
     payment_method: paymentMethod,
@@ -785,10 +786,16 @@ export default function HomePage() {
                                   {getVegTelugu(res.vegetable)}
                                 </span>
                               )}
-                              <p className="text-[10px] text-slate-400 mt-0.5 flex items-center gap-1">
+                              <p className="text-[10px] text-slate-400 mt-0.5 flex flex-wrap items-center gap-1">
                                 <span>📍 {res.district}</span>
                                 <span>·</span>
                                 <span className="text-blue-300 font-semibold">⚡ {etaMins} mins</span>
+                                {res.farm_count && res.farm_count > 0 && (
+                                  <>
+                                    <span>·</span>
+                                    <span className="text-emerald-300 font-semibold">🌾 {res.farm_count} Local {res.farm_count === 1 ? 'Farm' : 'Farms'}</span>
+                                  </>
+                                )}
                               </p>
                             </div>
                           </div>
@@ -804,7 +811,9 @@ export default function HomePage() {
 
                         <div className="flex items-center justify-between text-xs py-2 px-3 rounded-xl bg-slate-900/60 border border-white/5">
                           <span className="text-[11px] text-slate-400">
-                            {typeof res.quantity === 'number' ? `${res.quantity} kg in stock` : 'Verified Farm'}
+                            {typeof res.quantity === 'number'
+                              ? (res.is_pool ? `Total Stock: ${res.quantity} kg` : `${res.quantity} kg in stock`)
+                              : 'Verified Hub'}
                           </span>
                           <span className="text-base font-black text-white">
                             ₹{res.avg_price}<span className="text-[10px] font-normal text-slate-400 ml-0.5">/kg</span>

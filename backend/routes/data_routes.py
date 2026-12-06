@@ -319,44 +319,89 @@ def get_vegetables(
         from routes.farmer_routes import _load_crops
     
     crops = _load_crops()
-    filtered = []
+    has_gps = lat is not None and lon is not None
+    pools = {}
+
     for c in crops:
+        veg_name = str(c.get("vegetable", "")).strip()
+        dist_name = str(c.get("district", "")).strip()
+        if not veg_name:
+            continue
+
         # 1. Filter by name (case-insensitive partial match)
         if name and name.strip():
-            if name.strip().lower() not in str(c.get("vegetable", "")).lower():
+            if name.strip().lower() not in veg_name.lower():
                 continue
         
-        # 2. Filter by location (coordinates or district)
+        # 2. Filter by location (10km delivery radius when GPS locked, else district)
         c_lat = c.get("lat")
         c_lon = c.get("lon")
-        
-        # If user coordinates are provided, calculate distance
-        dist = None
-        if lat is not None and lon is not None and c_lat is not None and c_lon is not None:
-            dist = calculate_distance(lat, lon, c_lat, c_lon)
-            
-        # 20km limit filtering if coordinates are available
-        if lat is not None and lon is not None:
-            if dist is None or dist > 20.0:
+        dist_km = None
+        if has_gps and c_lat is not None and c_lon is not None:
+            dist_km = calculate_distance(lat, lon, c_lat, c_lon)
+            if dist_km is None or dist_km > 10.0:
                 continue
-        # Otherwise, filter by district if provided
+        elif has_gps:
+            continue
         elif district and district.strip():
-            if district.strip().lower() not in str(c.get("district", "")).lower():
+            if district.strip().lower() not in dist_name.lower():
                 continue
-        
+
+        qty = max(0.0, float(c.get("quantity", 0.0) or 0.0))
+        price = float(c.get("price", 0.0) or 0.0)
+        group_key = veg_name.lower() if has_gps else (veg_name.lower(), dist_name.lower())
+
+        if group_key not in pools:
+            pools[group_key] = {
+                "vegetable": veg_name,
+                "district": dist_name,
+                "farmer_ids": set(),
+                "total_qty": 0.0,
+                "weighted_sum": 0.0,
+                "fallback_prices": [],
+                "nearest_dist": dist_km if dist_km is not None else 9999.0,
+                "lat": c_lat,
+                "lon": c_lon,
+            }
+
+        p = pools[group_key]
+        if qty > 0:
+            if c.get("farmer_id"):
+                p["farmer_ids"].add(str(c.get("farmer_id")))
+            p["total_qty"] += qty
+            p["weighted_sum"] += price * qty
+        p["fallback_prices"].append(price)
+
+        if dist_km is not None and dist_km < p["nearest_dist"]:
+            p["nearest_dist"] = dist_km
+            p["district"] = dist_name
+            p["lat"] = c_lat
+            p["lon"] = c_lon
+
+    filtered = []
+    for p in pools.values():
+        total_qty = round(p["total_qty"], 1)
+        if total_qty > 0:
+            avg_price = round(p["weighted_sum"] / total_qty, 1)
+        else:
+            avg_price = round(sum(p["fallback_prices"]) / max(1, len(p["fallback_prices"])), 1)
+        farm_count = len(p["farmer_ids"])
         filtered.append({
-            "id": c.get("id"),
-            "farmer_id": c.get("farmer_id"),
-            "farmer_name": c.get("name"),
+            "id": f"pool::{p['district']}::{p['vegetable']}",
+            "is_pool": True,
+            "farmer_id": "agrismart_pool",
+            "farmer_name": f"AgriSmart Hub ({farm_count} Local {'Farm' if farm_count == 1 else 'Farms'})",
+            "farm_count": farm_count,
             "mobile": "Protected (Managed Delivery)",
-            "vegetable": c.get("vegetable"),
-            "district": c.get("district"),
-            "lat": c_lat,
-            "lon": c_lon,
-            "avg_price": c.get("price", 0.0), # mapped to avg_price in frontend
-            "quantity": c.get("quantity", 0.0)
+            "vegetable": p["vegetable"],
+            "district": p["district"],
+            "lat": p["lat"],
+            "lon": p["lon"],
+            "avg_price": avg_price,
+            "quantity": total_qty,
         })
-        
+
+    filtered.sort(key=lambda x: (0 if x["quantity"] > 0 else 1, x["vegetable"], x["district"]))
     return {"success": True, "results": filtered}
 
 

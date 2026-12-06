@@ -231,6 +231,7 @@ class CheckoutItem(BaseModel):
     quantity: float
     price_per_kg: float
     vegetable: Optional[str] = ""
+    district: Optional[str] = ""
 
 class CheckoutRequest(BaseModel):
     user_id: Optional[str] = "guest"
@@ -251,32 +252,118 @@ class OrderStatusUpdateRequest(BaseModel):
     mobile: str = ""
     status: str
 
+def _resolve_checkout_allocations(req: CheckoutRequest, crops: list):
+    """Resolve cart items (including pooled AgriSmart area listings) into farmer crop allocations."""
+    crop_map = {str(c.get("id")): c for c in crops}
+    available_qty = {str(c.get("id")): float(c.get("quantity", 0)) for c in crops}
+    allocations = []
+
+    req_dist = (req.consumer_district or "").strip()
+    if req_dist.lower() == "all districts":
+        req_dist = ""
+
+    for item in req.items:
+        qty_needed = float(item.quantity)
+        if qty_needed <= 0:
+            return None, "Item quantity must be positive"
+
+        is_pool = (str(item.farmer_id) == "agrismart_pool") or str(item.product_id).startswith("pool::")
+        if is_pool:
+            target_veg = (item.vegetable or "").strip()
+            target_dist = (item.district or "").strip()
+            if str(item.product_id).startswith("pool::"):
+                parts = str(item.product_id).split("::", 2)
+                if len(parts) == 3:
+                    if not target_dist:
+                        target_dist = parts[1].strip()
+                    if not target_veg:
+                        target_veg = parts[2].strip()
+
+            if not target_veg:
+                return None, "Missing vegetable name for pooled item"
+
+            if req.consumer_lat is None or req.consumer_lon is None:
+                if req_dist and target_dist and req_dist.lower() != target_dist.lower():
+                    return None, f"Home delivery only available within same district. {target_veg} pool is in {target_dist}."
+
+            effective_dist = req_dist or target_dist
+            candidates = []
+            for c in crops:
+                cid = str(c.get("id"))
+                avail = available_qty.get(cid, 0.0)
+                if avail <= 0:
+                    continue
+                if (c.get("vegetable") or "").strip().lower() != target_veg.lower():
+                    continue
+
+                c_lat = c.get("lat")
+                c_lon = c.get("lon")
+                dist = None
+                if req.consumer_lat is not None and req.consumer_lon is not None:
+                    if c_lat is None or c_lon is None:
+                        continue
+                    dist = calculate_distance(req.consumer_lat, req.consumer_lon, c_lat, c_lon)
+                    if dist is None or dist > 10.0:
+                        continue
+                elif effective_dist and c.get("district"):
+                    if effective_dist.lower() != c.get("district").strip().lower():
+                        continue
+
+                candidates.append((dist if dist is not None else 0.0, float(c.get("price", item.price_per_kg)), cid, c, avail))
+
+            pool_avail = sum(cand[4] for cand in candidates)
+            if pool_avail <= 0:
+                return None, f"No local farmer stock available within 10km/district for {target_veg}"
+            if pool_avail + 1e-9 < qty_needed:
+                return None, f"Insufficient combined stock for {target_veg} (only {round(pool_avail, 2)} kg available)"
+
+            total_val = sum(float(cand[3].get("price", item.price_per_kg)) * cand[4] for cand in candidates)
+            pool_unit_price = round(total_val / pool_avail, 1)
+
+            candidates.sort(key=lambda x: (x[0], x[1], x[2]))
+            remaining = qty_needed
+            for _, _, cid, c, avail in candidates:
+                if remaining <= 1e-9:
+                    break
+                take = min(avail, remaining)
+                available_qty[cid] -= take
+                remaining = round(remaining - take, 6)
+                allocations.append((c, round(take, 4), pool_unit_price))
+        else:
+            cid = str(item.product_id)
+            c = crop_map.get(cid)
+            if not c:
+                return None, "Product not found"
+            if str(c.get("farmer_id")) != str(item.farmer_id):
+                return None, "Farmer mismatch"
+            avail = available_qty.get(cid, 0.0)
+            if avail + 1e-9 < qty_needed:
+                return None, f"Insufficient stock for {c.get('vegetable', 'item')}"
+
+            c_lat = c.get("lat")
+            c_lon = c.get("lon")
+            if req.consumer_lat is not None and req.consumer_lon is not None and c_lat is not None and c_lon is not None:
+                dist = calculate_distance(req.consumer_lat, req.consumer_lon, c_lat, c_lon)
+                if dist is None or dist > 10.0:
+                    return None, f"Home delivery only available within 10km. {c.get('vegetable')} is {dist if dist is not None else 'unknown'} km away."
+            elif req_dist and c.get("district"):
+                if req_dist.lower() != c.get("district").strip().lower():
+                    return None, f"Home delivery only available within same district. {c.get('vegetable')} is in {c.get('district')}."
+
+            available_qty[cid] -= qty_needed
+            unit_price = float(c.get("price", item.price_per_kg))
+            allocations.append((c, qty_needed, unit_price))
+
+    return allocations, None
+
 @router.post("/checkout/validate")
 def checkout_validate(req: CheckoutRequest):
-    if not req.items: return {"success": False, "message": "Cart is empty"}
+    if not req.items:
+        return {"success": False, "message": "Cart is empty"}
     crops = _load_crops()
-    crop_map = {str(c.get("id")): c for c in crops}
-    for item in req.items:
-        if item.quantity <= 0:
-            return {"success": False, "message": "Item quantity must be positive"}
-        c = crop_map.get(str(item.product_id))
-        if not c: return {"success": False, "message": "Product not found"}
-        if str(c.get("farmer_id")) != str(item.farmer_id):
-            return {"success": False, "message": "Farmer mismatch"}
-        if float(c.get("quantity", 0)) < item.quantity:
-            return {"success": False, "message": f"Insufficient stock for {c.get('vegetable', 'item')}"}
-        
-        # Home Delivery range enforcement (Strict 10km limit)
-        c_lat = c.get("lat")
-        c_lon = c.get("lon")
-        if req.consumer_lat is not None and req.consumer_lon is not None and c_lat is not None and c_lon is not None:
-            dist = calculate_distance(req.consumer_lat, req.consumer_lon, c_lat, c_lon)
-            if dist is None or dist > 10.0:
-                return {"success": False, "message": f"Home delivery only available within 10km. {c.get('vegetable')} is {dist if dist is not None else 'unknown'} km away."}
-        elif req.consumer_district and c.get("district"):
-            if req.consumer_district.strip().lower() != c.get("district").strip().lower():
-                return {"success": False, "message": f"Home delivery only available within same district. {c.get('vegetable')} is in {c.get('district')}."}
-                    
+    _, err = _resolve_checkout_allocations(req, crops)
+    if err:
+        return {"success": False, "message": err}
     return {"success": True}
 
 @router.post("/checkout/confirm")
@@ -285,42 +372,24 @@ def checkout_confirm(req: CheckoutRequest):
         return {"success": False, "message": "Cart is empty"}
     with _db_lock:
         crops = _load_crops()
-        crop_map = {str(c.get("id")): c for c in crops}
-        
-        # Re-validate everything including location checks
-        for item in req.items:
-            if item.quantity <= 0:
-                return {"success": False, "message": "Item quantity must be positive"}
-            c = crop_map.get(str(item.product_id))
-            if not c or str(c.get("farmer_id")) != str(item.farmer_id) or float(c.get("quantity", 0)) < item.quantity:
-                return {"success": False, "message": "Validation failed during confirmation"}
-            
-            c_lat = c.get("lat")
-            c_lon = c.get("lon")
-            if req.consumer_lat is not None and req.consumer_lon is not None and c_lat is not None and c_lon is not None:
-                dist = calculate_distance(req.consumer_lat, req.consumer_lon, c_lat, c_lon)
-                if dist is None or dist > 10.0:
-                    return {"success": False, "message": "Delivery location outside 10km range limit during confirmation."}
-            elif req.consumer_district and c.get("district"):
-                if req.consumer_district.strip().lower() != c.get("district").strip().lower():
-                    return {"success": False, "message": "Delivery location outside district boundary during confirmation."}
-                        
+        allocations, err = _resolve_checkout_allocations(req, crops)
+        if err or not allocations:
+            return {"success": False, "message": err or "Validation failed during confirmation"}
+
         order_items = []
         subtotal = 0.0
-        for item in req.items:
-            c = crop_map.get(str(item.product_id))
-            c["quantity"] = max(0.0, float(c.get("quantity", 0)) - float(item.quantity))
-            unit_price = float(c.get("price", item.price_per_kg))
-            line_total = round(unit_price * float(item.quantity), 2)
+        for c, take_qty, unit_price in allocations:
+            c["quantity"] = max(0.0, round(float(c.get("quantity", 0)) - take_qty, 4))
+            line_total = round(unit_price * take_qty, 2)
             subtotal += line_total
             order_items.append({
-                "product_id": str(item.product_id),
-                "vegetable": c.get("vegetable", item.vegetable or "Vegetable"),
+                "product_id": str(c.get("id")),
+                "vegetable": c.get("vegetable", "Vegetable"),
                 "district": c.get("district", ""),
-                "farmer_id": str(c.get("farmer_id", item.farmer_id)),
+                "farmer_id": str(c.get("farmer_id", "")),
                 "mobile": str(c.get("mobile", "")),
                 "farmer_name": c.get("name", "Verified Farmer"),
-                "quantity": float(item.quantity),
+                "quantity": float(take_qty),
                 "price_per_kg": unit_price,
                 "line_total": line_total,
                 "item_status": "pending",
@@ -335,7 +404,7 @@ def checkout_confirm(req: CheckoutRequest):
         payment_method_label = "UPI (Instant)" if pay_code == "upi" else "Cash on Delivery"
         payment_status = "Paid via UPI" if pay_code == "upi" else "Pay on Delivery"
 
-        first_crop = crop_map.get(str(req.items[0].product_id), {})
+        first_crop = allocations[0][0]
         dest_lat = float(req.consumer_lat) if req.consumer_lat is not None else float(first_crop.get("lat") or 16.3067)
         dest_lon = float(req.consumer_lon) if req.consumer_lon is not None else float(first_crop.get("lon") or 80.4365)
         raw_hub_lat = first_crop.get("lat")
