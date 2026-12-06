@@ -117,6 +117,7 @@ export const FARMER_COPY: Record<AppLang, {
   earnings: string;
   tabInventory: string;
   tabOrders: string;
+  tabAdvisor: string;
   addCropTitle: string;
   pickVeg: string;
   pickDistrict: string;
@@ -139,6 +140,7 @@ export const FARMER_COPY: Record<AppLang, {
     earnings: 'Earnings',
     tabInventory: 'My Crops',
     tabOrders: 'Orders',
+    tabAdvisor: 'AI Predictor',
     addCropTitle: 'Sell Crop (Tap Picture or Speak)',
     pickVeg: '1. Tap Vegetable Picture',
     pickDistrict: 'District',
@@ -161,6 +163,7 @@ export const FARMER_COPY: Record<AppLang, {
     earnings: 'ఆదాయం',
     tabInventory: 'నా పంటలు',
     tabOrders: 'ఆర్డర్లు',
+    tabAdvisor: 'ధర అంచనా (AI)',
     addCropTitle: 'పంట అమ్మండి (బొమ్మ తాకండి)',
     pickVeg: '1. కూరగాయ బొమ్మను ఎంచుకోండి',
     pickDistrict: 'జిల్లా',
@@ -183,6 +186,7 @@ export const FARMER_COPY: Record<AppLang, {
     earnings: 'कमाई',
     tabInventory: 'मेरी फसलें',
     tabOrders: 'ऑर्डर',
+    tabAdvisor: 'दाम अनुमान (AI)',
     addCropTitle: 'फसल बेचें (तस्वीर दबाएं)',
     pickVeg: '1. सब्जी की तस्वीर चुनें',
     pickDistrict: 'जिला',

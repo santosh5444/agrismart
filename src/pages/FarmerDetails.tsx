@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import api from '../api';
 import {
   PackageOpen, MapPin, Scale, Plus, Loader2, Navigation, CheckCircle2,
-  Sprout, IndianRupee, TrendingUp, ClipboardList, Truck, PackageCheck, Clock, Volume2
+  Sprout, IndianRupee, TrendingUp, ClipboardList, Truck, PackageCheck, Clock, Volume2, Sparkles
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import VoiceAssistant from '../components/VoiceAssistant';
@@ -29,7 +29,13 @@ export default function FarmerDetails() {
   const [location, setLocation] = useState<{ lat: number; lon: number } | null>(null);
   const [locating, setLocating] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [activeTab, setActiveTab] = useState<'inventory' | 'orders'>('inventory');
+  const [activeTab, setActiveTab] = useState<'inventory' | 'orders' | 'advisor'>('inventory');
+  const [advVeg, setAdvVeg] = useState('Tomato');
+  const [advDist, setAdvDist] = useState(() => localStorage.getItem('agrismart_farmer_district') || 'Guntur');
+  const [advHorizon, setAdvHorizon] = useState<0 | 1 | 3>(1);
+  const [advResult, setAdvResult] = useState<{ procurement_price: number; predicted_price: number; as_of_date: string } | null>(null);
+  const [advLoading, setAdvLoading] = useState(false);
+  const [advRecs, setAdvRecs] = useState<any[]>([]);
   const [orders, setOrders] = useState<any[]>([]);
   const [orderSummary, setOrderSummary] = useState<{ total_orders: number; pending_count: number; total_earnings: number }>({
     total_orders: 0,
@@ -331,6 +337,37 @@ export default function FarmerDetails() {
     }
   };
 
+  const handleAdvisorPredict = async (veg = advVeg, dist = advDist, horizon = advHorizon) => {
+    if (!veg || !dist) return;
+    setAdvLoading(true);
+    try {
+      const target = new Date();
+      target.setMonth(target.getMonth() + horizon);
+      const res = await api.post('/predict-price', {
+        vegetable: veg,
+        district: dist,
+        month: target.getMonth() + 1,
+        year: target.getFullYear(),
+      });
+      if (res.data.success) {
+        const proc = Math.round(res.data.procurement_price ?? res.data.latest_price ?? res.data.predicted_price);
+        setAdvResult({
+          procurement_price: proc,
+          predicted_price: res.data.predicted_price,
+          as_of_date: res.data.as_of_date || 'Today',
+        });
+      }
+    } catch {} finally { setAdvLoading(false); }
+  };
+
+  useEffect(() => {
+    if (activeTab !== 'advisor' || !advDist) return;
+    handleAdvisorPredict(advVeg, advDist, advHorizon);
+    api.get(`/recommendations?district=${encodeURIComponent(advDist)}`)
+      .then((res) => { if (res.data.success) setAdvRecs(res.data.recommendations || []); })
+      .catch(() => {});
+  }, [activeTab, advDist, advVeg, advHorizon]);
+
   const selectStyle = { background: 'rgba(10,15,30,0.8)', border: '1px solid rgba(34,197,94,0.2)', color: 'white', borderRadius: '10px', padding: '10px 14px', width: '100%', outline: 'none' };
 
   if (fetching) return <div className="flex flex-col items-center mt-20 gap-4"><Loader2 className="w-10 h-10 animate-spin text-green-500" /><p className="text-sm text-slate-500">Loading profile...</p></div>;
@@ -422,9 +459,141 @@ export default function FarmerDetails() {
               </span>
             )}
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('advisor')}
+            className={`flex-1 py-2.5 px-4 rounded-xl text-xs font-black flex items-center justify-center gap-2 transition-all ${
+              activeTab === 'advisor'
+                ? 'bg-purple-600 text-white shadow-lg shadow-purple-600/20'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <Sparkles className="w-4 h-4" />
+            <span>{t.tabAdvisor}</span>
+          </button>
         </div>
 
-        {activeTab === 'orders' ? (
+        {activeTab === 'advisor' ? (
+          <div className="space-y-6 animate-slide-up">
+            <div className="rounded-3xl glass border-purple-500/25 p-6 shadow-2xl space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 rounded-xl bg-purple-500/20"><Sparkles className="w-5 h-5 text-purple-300" /></div>
+                  <div>
+                    <h2 className="text-lg font-black text-white">AI Crop Price & Harvest Advisor</h2>
+                    <p className="text-[11px] text-slate-400">See which crop pays more & decide whether to sell today or wait</p>
+                  </div>
+                </div>
+                {advResult && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const vName = getVegLocalName(advVeg, uiLang);
+                      const diff = Math.round(advResult.predicted_price - advResult.procurement_price);
+                      if (uiLang === 'te-IN') {
+                        speakText(`${advDist} లో ${vName} నేటి ధర కిలో ${advResult.procurement_price} రూపాయలు. AI అంచనా ${Math.round(advResult.predicted_price)} రూపాయలు. ${diff >= 2 ? 'ధర పెరిగే అవకాశం ఉంది.' : 'నేడు అమ్మడం మంచిది.'}`, 'te-IN');
+                      } else if (uiLang === 'hi-IN') {
+                        speakText(`${advDist} में ${vName} का आज का रेट ${advResult.procurement_price} रुपये किलो है। AI अनुमान ${Math.round(advResult.predicted_price)} रुपये है। ${diff >= 2 ? 'दाम बढ़ने की उम्मीद है।' : 'आज बेचना अच्छा है।'}`, 'hi-IN');
+                      } else {
+                        speakText(`${advVeg} in ${advDist}: today's equal rate is ${advResult.procurement_price} rupees per kg, AI forecast is ${advResult.predicted_price} rupees. ${diff >= 2 ? 'Prices may rise.' : 'Selling today is strong.'}`, 'en-IN');
+                      }
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/30 text-blue-300 text-xs font-black flex items-center gap-1.5"
+                  >
+                    <Volume2 className="w-4 h-4" /> {t.listenGuide}
+                  </button>
+                )}
+              </div>
+
+              <div className="grid md:grid-cols-3 gap-4">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold uppercase text-purple-300/80 block">Vegetable</label>
+                  <select value={advVeg} onChange={e => setAdvVeg(e.target.value)} style={selectStyle}>
+                    {vegetables.map(v => <option key={v} value={v}>{getVegEmoji(v)} {v} {getVegTelugu(v) ? `(${getVegTelugu(v)})` : ''}</option>)}
+                  </select>
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold uppercase text-purple-300/80 block">District</label>
+                  <select value={advDist} onChange={e => setAdvDist(e.target.value)} style={selectStyle}>
+                    {districts.map(d => <option key={d.district} value={d.district}>{d.district}</option>)}
+                  </select>
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold uppercase text-purple-300/80 block">Forecast Window</label>
+                  <select value={advHorizon} onChange={e => setAdvHorizon(Number(e.target.value) as 0 | 1 | 3)} style={selectStyle}>
+                    <option value={0}>This Month (Current)</option>
+                    <option value={1}>Next Month (+1M)</option>
+                    <option value={3}>In 3 Months (+3M)</option>
+                  </select>
+                </div>
+              </div>
+
+              {advLoading ? (
+                <div className="py-6 flex items-center justify-center gap-2 text-purple-300 text-xs font-bold">
+                  <Loader2 className="w-4 h-4 animate-spin" /> Running AI market forecast...
+                </div>
+              ) : advResult && (
+                <div className="grid sm:grid-cols-3 gap-4">
+                  <div className="p-4 rounded-2xl bg-slate-900/70 border border-white/10">
+                    <p className="text-[10px] font-bold uppercase text-slate-400">Today&apos;s Equal Pay Rate</p>
+                    <p className="text-2xl font-black text-white mt-1">₹{advResult.procurement_price}<span className="text-xs text-slate-400 font-normal">/kg</span></p>
+                  </div>
+                  <div className="p-4 rounded-2xl bg-purple-500/10 border border-purple-500/30">
+                    <p className="text-[10px] font-bold uppercase text-purple-300">
+                      AI Forecast ({advHorizon === 0 ? 'Current Month' : advHorizon === 1 ? '+1 Month' : '+3 Months'})
+                    </p>
+                    <p className="text-2xl font-black text-purple-300 mt-1">₹{advResult.predicted_price}<span className="text-xs text-slate-400 font-normal">/kg</span></p>
+                  </div>
+                  <div className={`p-4 rounded-2xl border flex flex-col justify-between ${
+                    advResult.predicted_price - advResult.procurement_price >= 2
+                      ? 'bg-amber-500/10 border-amber-500/30'
+                      : 'bg-green-500/10 border-green-500/30'
+                  }`}>
+                    <p className="text-[10px] font-bold uppercase text-slate-300">AI Harvest Guidance</p>
+                    <p className="text-sm font-black text-white mt-1">
+                      {advResult.predicted_price - advResult.procurement_price >= 2
+                        ? `📈 Likely to rise (+₹${(advResult.predicted_price - advResult.procurement_price).toFixed(1)}/kg) — Wait if storable`
+                        : '✅ Strong rate today — Sell now'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setTrendModal({ open: true, vegetable: advVeg, district: advDist })}
+                      className="mt-2 text-[11px] font-bold text-blue-300 hover:underline flex items-center gap-1"
+                    >
+                      <TrendingUp className="w-3.5 h-3.5" /> View 30-Day Trend Chart
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {advRecs.length > 0 && (
+              <div className="rounded-3xl glass border-green-500/20 p-6 shadow-2xl">
+                <h3 className="text-base font-black text-white mb-1">Top Profitable Crops in {advDist}</h3>
+                <p className="text-[11px] text-slate-400 mb-4">Compare market &amp; forecasted per-kg rates before planting next</p>
+                <div className="grid sm:grid-cols-2 md:grid-cols-4 gap-3">
+                  {advRecs.map((r: any, idx: number) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => { setAdvVeg(r.vegetable); setTrendModal({ open: true, vegetable: r.vegetable, district: r.district }); }}
+                      className="p-3.5 rounded-2xl bg-slate-900/60 border border-white/10 hover:border-green-500/40 text-left transition-all"
+                    >
+                      <div className="flex items-center gap-2 mb-2">
+                        <span className="text-xl">{getVegEmoji(r.vegetable)}</span>
+                        <div className="font-bold text-white text-xs truncate">{getVegLocalName(r.vegetable, uiLang)}</div>
+                      </div>
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-slate-400">Now: ₹{Math.round(r.avg_price)}</span>
+                        <span className="text-green-400 font-black">AI: ₹{r.predicted_price}</span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        ) : activeTab === 'orders' ? (
           <div className="rounded-3xl glass border-blue-500/20 shadow-2xl overflow-hidden animate-slide-up">
             <div className="p-6 bg-blue-500/5 border-b border-blue-500/10 flex justify-between items-center">
               <div className="flex items-center gap-3">
