@@ -112,7 +112,7 @@ export default function AdminDashboard() {
                 />
               </div>
               <p className="text-[10px] text-slate-500">
-                Default passkey: <code className="text-slate-300">agrismart-admin-2026</code> (set <code className="text-slate-300">ADMIN_PASSKEY</code> env var in Render to customize).
+                Restricted to authorized AgriSmart hub administrators.
               </p>
             </div>
             <button
