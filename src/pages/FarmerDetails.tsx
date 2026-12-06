@@ -10,6 +10,7 @@ import PriceTrendModal from '../components/PriceTrendModal';
 import {
   AppLang, FARMER_COPY, getVegEmoji, getVegLocalName, getVegTelugu, speakText
 } from '../utils/telugu';
+import { calculateDistance } from '../utils/distance';
 import toast, { Toaster } from 'react-hot-toast';
 import { useAuthStore } from '../store/useAuthStore';
 
@@ -26,7 +27,17 @@ export default function FarmerDetails() {
   const [hubPrice, setHubPrice] = useState<number | null>(null);
   const [checkingPrice, setCheckingPrice] = useState(false);
   const [priceError, setPriceError] = useState<string | null>(null);
-  const [location, setLocation] = useState<{ lat: number; lon: number } | null>(null);
+  const [location, setLocation] = useState<{ lat: number; lon: number } | null>(() => {
+    try {
+      const saved = localStorage.getItem('agrismart_farmer_loc');
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [autoAddressLabel, setAutoAddressLabel] = useState<string>(
+    () => localStorage.getItem('agrismart_farmer_addr_label') || ''
+  );
   const [locating, setLocating] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [activeTab, setActiveTab] = useState<'inventory' | 'orders' | 'advisor'>('inventory');
@@ -90,10 +101,11 @@ export default function FarmerDetails() {
           setDistricts(distRes.data.districts);
           const firstCropDist = cropsRes.data.success && cropsRes.data.crops?.[0]?.district;
           const savedDist = localStorage.getItem('agrismart_farmer_district');
-          const defaultDist = firstCropDist || savedDist || (distRes.data.districts.find((d: any) => d.district === 'Guntur')?.district) || distRes.data.districts[0]?.district || '';
+          const defaultDist = savedDist || firstCropDist || (distRes.data.districts.find((d: any) => d.district === 'Guntur')?.district) || distRes.data.districts[0]?.district || '';
           if (defaultDist) {
             setFormData(prev => prev.district ? prev : { ...prev, district: defaultDist });
           }
+          detectFarmerGps(distRes.data.districts, true);
         }
         if (vegRes.data.success) setVegetables(vegRes.data.vegetables);
         if (ordRes.data.success) {
@@ -185,23 +197,90 @@ export default function FarmerDetails() {
     } else { setPriceError(null); }
   }, [formData.price, procurementPrice]);
 
-  const handleGetLocation = () => {
+  const detectFarmerGps = (districtPool: any[], silent = false) => {
     if (!navigator.geolocation) return;
     setLocating(true);
     navigator.geolocation.getCurrentPosition(async (pos) => {
       const { latitude: lat, longitude: lon } = pos.coords;
-      setLocation({ lat, lon });
+      const coords = { lat: Number(lat.toFixed(5)), lon: Number(lon.toFixed(5)) };
+      setLocation(coords);
+      localStorage.setItem('agrismart_farmer_loc', JSON.stringify(coords));
+
+      let matchedDist = '';
       try {
         const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}`);
         const data = await res.json();
-        const rawDist = String(data.address?.state_district || data.address?.city || '');
-        const matchedDist = districts.find(d => rawDist.toLowerCase().includes(d.district.toLowerCase()))?.district || rawDist;
-        setFormData(p => ({ ...p, city: data.address?.city || data.address?.town || p.city, pincode: data.address?.postcode || p.pincode, street: data.address?.road || p.street, district: matchedDist || p.district }));
-      } catch {}
+        const addr = data.address || {};
+        const rawDist = String(addr.state_district || addr.county || addr.city || '');
+        matchedDist = districtPool.find(d => rawDist.toLowerCase().includes(d.district.toLowerCase()))?.district || '';
+
+        if (!matchedDist && districtPool.length > 0) {
+          let bestDist = '';
+          let minKm = Infinity;
+          for (const d of districtPool) {
+            if (typeof d.latitude === 'number' && typeof d.longitude === 'number') {
+              const km = calculateDistance(lat, lon, d.latitude, d.longitude);
+              if (km !== null && km < minKm) {
+                minKm = km;
+                bestDist = d.district;
+              }
+            }
+          }
+          matchedDist = bestDist;
+        }
+
+        const nextCity = addr.city || addr.town || addr.village || addr.suburb || '';
+        const nextStreet = addr.road || addr.neighbourhood || addr.hamlet || '';
+        const nextPin = addr.postcode || '';
+        const fullLabel = [nextStreet, nextCity, matchedDist || rawDist, nextPin].filter(Boolean).join(', ');
+
+        if (matchedDist) {
+          localStorage.setItem('agrismart_farmer_district', matchedDist);
+          setAdvDist(matchedDist);
+        }
+        if (fullLabel) {
+          setAutoAddressLabel(fullLabel);
+          localStorage.setItem('agrismart_farmer_addr_label', fullLabel);
+        }
+        setFormData(p => ({
+          ...p,
+          city: nextCity || p.city,
+          pincode: nextPin || p.pincode,
+          street: nextStreet || p.street,
+          district: matchedDist || p.district,
+        }));
+      } catch {
+        if (districtPool.length > 0) {
+          let bestDist = '';
+          let minKm = Infinity;
+          for (const d of districtPool) {
+            if (typeof d.latitude === 'number' && typeof d.longitude === 'number') {
+              const km = calculateDistance(lat, lon, d.latitude, d.longitude);
+              if (km !== null && km < minKm) {
+                minKm = km;
+                bestDist = d.district;
+              }
+            }
+          }
+          if (bestDist) {
+            localStorage.setItem('agrismart_farmer_district', bestDist);
+            setFormData(p => ({ ...p, district: bestDist }));
+          }
+        }
+      }
       setLocating(false);
-      toast.success(uiLang === 'te-IN' ? 'స్థానం ఖరారైంది!' : uiLang === 'hi-IN' ? 'लोकेशन लॉक हो गई!' : 'Location locked!');
-    }, () => setLocating(false));
+      if (!silent) {
+        toast.success(uiLang === 'te-IN' ? 'స్థానం మరియు చిరునామా ఖరారయ్యాయి!' : uiLang === 'hi-IN' ? 'लोकेशन और पता लॉक हो गया!' : 'Farm GPS & address detected!');
+      }
+    }, () => {
+      setLocating(false);
+      if (!silent) {
+        toast.error('Please allow GPS access to auto-detect your farm address.');
+      }
+    }, { enableHighAccuracy: true, timeout: 10000 });
   };
+
+  const handleGetLocation = () => detectFarmerGps(districts, false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -223,7 +302,7 @@ export default function FarmerDetails() {
           : `${formData.quantity} kg ${formData.vegetable} listed!`,
           uiLang
         );
-        setFormData({ district: formData.district, vegetable: '', quantity: '', price: '', street: '', city: '', pincode: '' });
+        setFormData(prev => ({ ...prev, vegetable: '', quantity: '', price: '' }));
         toast.success("Crop listed successfully! 🌾");
       } else {
         toast.error(res.data.message || "Could not list crop");
@@ -246,6 +325,9 @@ export default function FarmerDetails() {
           vegetable: matchedVeg,
           quantity: Number(quantity),
           price: Number(price || 0),
+          street: formData.street,
+          city: formData.city,
+          pincode: formData.pincode,
           lat: location?.lat,
           lon: location?.lon,
         });
@@ -799,7 +881,34 @@ export default function FarmerDetails() {
               </div>
             </div>
             {priceError && <p className="text-[10px] text-red-400 mt-1">{priceError}</p>}
-            <button type="button" onClick={()=>setShowAdvanced(!showAdvanced)} className="text-[10px] font-bold uppercase tracking-widest text-green-500/60 hover:text-green-400">{showAdvanced ? '− Hide Address' : '+ Add Address'}</button>
+
+            {/* Auto-Detected GPS Address Pill */}
+            <div className="p-3.5 rounded-2xl bg-slate-900/60 border border-white/10 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <MapPin className={`w-4 h-4 shrink-0 ${location ? 'text-green-400' : 'text-blue-400'}`} />
+                <div className="text-xs truncate">
+                  {locating ? (
+                    <span className="text-blue-300 font-semibold">Detecting your farm GPS address...</span>
+                  ) : autoAddressLabel || [formData.street, formData.city, formData.district, formData.pincode].filter(Boolean).length > 0 ? (
+                    <span className="text-slate-200">
+                      <b className="text-green-400">Farm Location:</b>{' '}
+                      {autoAddressLabel || [formData.street, formData.city, formData.district, formData.pincode].filter(Boolean).join(', ')}
+                    </span>
+                  ) : (
+                    <span className="text-slate-400">Tap Locate Me to auto-fill your village, city &amp; district</span>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-3">
+                <button type="button" onClick={handleGetLocation} className="text-[11px] font-bold text-blue-300 hover:text-blue-200">
+                  {locating ? 'Detecting...' : '↻ Refresh GPS'}
+                </button>
+                <button type="button" onClick={()=>setShowAdvanced(!showAdvanced)} className="text-[10px] font-bold uppercase tracking-widest text-green-400/80 hover:text-green-300">
+                  {showAdvanced ? '− Hide Fields' : '+ Edit Address'}
+                </button>
+              </div>
+            </div>
+
             {showAdvanced && <div className="grid md:grid-cols-3 gap-5 animate-scale-in">
               <input type="text" placeholder="Street" value={formData.street} onChange={e=>setFormData({...formData, street: e.target.value})} className="input-dark" />
               <input type="text" placeholder="City" value={formData.city} onChange={e=>setFormData({...formData, city: e.target.value})} className="input-dark" />
