@@ -95,6 +95,8 @@ def _extract_voice_qty(raw_lower: str, en_lower: str) -> Optional[float]:
         if word in raw_lower or word in en_lower:
             return float(val)
     return None
+
+def _match_voice_entity(raw_lower: str, en_lower: str, alias_map: dict):
     for canonical, aliases in alias_map.items():
         for a in aliases:
             if a in raw_lower or a in en_lower:
