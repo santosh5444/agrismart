@@ -5,7 +5,7 @@ import { getVegTelugu } from '../utils/telugu';
 import {
   Search, MapPin, TrendingDown, TrendingUp, Loader2,
   Star, ShoppingCart, Trash2, Plus, Minus, Package, Truck, X,
-  CreditCard, Banknote, ClipboardList, CheckCircle2, Clock, PackageCheck, Navigation, Zap
+  CreditCard, Banknote, ClipboardList, CheckCircle2, Clock, PackageCheck, Navigation, Zap, RotateCcw
 } from 'lucide-react';
 
 const LiveDeliveryMap = lazy(() => import('../components/LiveDeliveryMap'));
@@ -210,6 +210,82 @@ export default function HomePage() {
       }
     } catch (err) {
       console.error('Failed to mark order delivered:', err);
+    }
+  };
+
+  const handleReorder = async (ord: any) => {
+    const rawItems = Array.isArray(ord?.items) ? ord.items : [];
+    if (rawItems.length === 0) {
+      toast.error('No items found in this order');
+      return;
+    }
+
+    // Aggregate multi-farmer split items by vegetable name
+    const grouped: Record<string, { vegetable: string; district: string; qty: number }> = {};
+    for (const it of rawItems) {
+      const veg = String(it.vegetable || '').trim();
+      if (!veg) continue;
+      const key = veg.toLowerCase();
+      if (!grouped[key]) {
+        grouped[key] = { vegetable: veg, district: it.district || ord.consumer_district || userLocation, qty: 0 };
+      }
+      grouped[key].qty += Number(it.quantity || 1);
+    }
+
+    let liveList: SearchResult[] = safeSearchResults;
+    try {
+      const params = new URLSearchParams();
+      if (consumerLoc?.lat && consumerLoc?.lon) {
+        params.set('lat', String(consumerLoc.lat));
+        params.set('lon', String(consumerLoc.lon));
+      } else {
+        const targetDist = ord.consumer_district || userLocation;
+        if (targetDist) params.set('district', targetDist);
+      }
+      const res = await api.get(`/vegetables?${params.toString()}`);
+      if (res.data.success && Array.isArray(res.data.results)) {
+        liveList = res.data.results;
+      }
+    } catch {}
+
+    let addedCount = 0;
+    const skipped: string[] = [];
+    for (const reqItem of Object.values(grouped)) {
+      const match = liveList.find(
+        (r) => String(r.vegetable || '').toLowerCase() === reqItem.vegetable.toLowerCase()
+      );
+      if (!match || !match.id || !match.farmer_id || (typeof match.quantity === 'number' && match.quantity <= 0)) {
+        skipped.push(reqItem.vegetable);
+        continue;
+      }
+      const maxStock = typeof match.quantity === 'number' ? match.quantity : reqItem.qty;
+      const qtyToAdd = Math.min(reqItem.qty, maxStock);
+      addItem({
+        id: match.id,
+        vegetable: match.vegetable,
+        district: match.district || reqItem.district,
+        quantity: qtyToAdd,
+        price: match.avg_price,
+        farmer_name: match.farmer_name || 'AgriSmart Hub',
+        farmer_id: match.farmer_id,
+        mobile: 'Protected',
+        lat: match.lat,
+        lon: match.lon,
+      });
+      addedCount += 1;
+    }
+
+    if (addedCount > 0) {
+      setIsOrdersOpen(false);
+      setCheckoutStep('cart');
+      setIsCartOpen(true);
+      if (skipped.length > 0) {
+        toast.success(`Reordered ${addedCount} item(s). Out of stock: ${skipped.join(', ')}`);
+      } else {
+        toast.success(`Added items from ${ord.id} to cart!`);
+      }
+    } else {
+      toast.error(`Sorry, ${skipped.join(', ') || 'these items'} are currently out of stock nearby.`);
     }
   };
 
@@ -985,13 +1061,33 @@ export default function HomePage() {
                             <span className="px-2 py-0.5 rounded bg-white/5 text-slate-300 font-semibold">{ord.payment_method} · {ord.payment_status}</span>
                             <span className="text-sm font-black text-green-400">₹{ord.total_amount}</span>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => { setIsOrdersOpen(false); setTrackedOrder(ord); }}
-                            className="w-full mt-1 py-2 rounded-xl bg-blue-600/20 hover:bg-blue-600 text-blue-300 hover:text-white border border-blue-500/30 text-xs font-black flex items-center justify-center gap-1.5 transition-all"
-                          >
-                            <Navigation className="w-3.5 h-3.5" /> Track Live Rider on Map
-                          </button>
+                          {String(ord.status || '').toLowerCase() === 'delivered' ? (
+                            <div className="flex gap-2 mt-1">
+                              <button
+                                type="button"
+                                onClick={() => handleReorder(ord)}
+                                className="flex-1 py-2 rounded-xl bg-green-600 hover:bg-green-500 text-white text-xs font-black flex items-center justify-center gap-1.5 transition-all shadow-md shadow-green-600/20"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" /> Reorder
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => { setIsOrdersOpen(false); setTrackedOrder(ord); }}
+                                className="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 text-xs font-bold flex items-center justify-center gap-1 transition-all"
+                                title="View Delivery Map"
+                              >
+                                <MapPin className="w-3.5 h-3.5" /> Details
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => { setIsOrdersOpen(false); setTrackedOrder(ord); }}
+                              className="w-full mt-1 py-2 rounded-xl bg-blue-600/20 hover:bg-blue-600 text-blue-300 hover:text-white border border-blue-500/30 text-xs font-black flex items-center justify-center gap-1.5 transition-all"
+                            >
+                              <Navigation className="w-3.5 h-3.5" /> Track Live Rider on Map
+                            </button>
+                          )}
                         </div>
                       </div>
                     );
