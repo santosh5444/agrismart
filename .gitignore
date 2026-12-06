@@ -10,6 +10,7 @@ backend/ml_model/*.pkl
 backend/ml_model/model_info.json
 backend/users.json
 backend/crops.json
+backend/orders.json
 
 # Node
 node_modules/

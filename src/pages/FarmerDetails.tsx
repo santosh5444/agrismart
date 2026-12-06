@@ -1,11 +1,13 @@
 import { useState, useEffect } from 'react';
 import api from '../api';
-import { PackageOpen, MapPin, Scale, Plus, Loader2, Navigation, CheckCircle2, Sprout, IndianRupee } from 'lucide-react';
+import {
+  PackageOpen, MapPin, Scale, Plus, Loader2, Navigation, CheckCircle2,
+  Sprout, IndianRupee, TrendingUp, ClipboardList, Truck, PackageCheck, Clock
+} from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import VoiceAssistant from '../components/VoiceAssistant';
 import PriceTrendModal from '../components/PriceTrendModal';
 import { getVegTelugu } from '../utils/telugu';
-import { TrendingUp } from 'lucide-react';
 import toast, { Toaster } from 'react-hot-toast';
 import { useAuthStore } from '../store/useAuthStore';
 
@@ -23,6 +25,14 @@ export default function FarmerDetails() {
   const [location, setLocation] = useState<{ lat: number; lon: number } | null>(null);
   const [locating, setLocating] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [activeTab, setActiveTab] = useState<'inventory' | 'orders'>('inventory');
+  const [orders, setOrders] = useState<any[]>([]);
+  const [orderSummary, setOrderSummary] = useState<{ total_orders: number; pending_count: number; total_earnings: number }>({
+    total_orders: 0,
+    pending_count: 0,
+    total_earnings: 0,
+  });
+  const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
   const [trendModal, setTrendModal] = useState<{ open: boolean; vegetable: string; district: string }>({
     open: false,
     vegetable: '',
@@ -35,19 +45,35 @@ export default function FarmerDetails() {
   if (farmerId) farmerQuery.set('farmer_id', farmerId);
   if (farmerMobile) farmerQuery.set('mobile', farmerMobile);
   const farmerCropsEndpoint = `/farmer/crops?${farmerQuery.toString()}`;
+  const farmerOrdersEndpoint = `/farmer/orders?${farmerQuery.toString()}`;
 
   console.log("[FarmerDetails] render. farmerId:", farmerId, "farmerMobile:", farmerMobile, "endpoint:", farmerCropsEndpoint);
+
+  const fetchOrders = async () => {
+    try {
+      const ordRes = await api.get(farmerOrdersEndpoint);
+      if (ordRes.data.success) {
+        setOrders(ordRes.data.orders || []);
+        if (ordRes.data.summary) setOrderSummary(ordRes.data.summary);
+      }
+    } catch {}
+  };
 
   useEffect(() => {
     const loadData = async () => {
       try {
-        const [distRes, vegRes, cropsRes] = await Promise.all([
+        const [distRes, vegRes, cropsRes, ordRes] = await Promise.all([
           api.get('/districts'),
           api.get('/vegetables-list'),
           api.get(farmerCropsEndpoint),
+          api.get(farmerOrdersEndpoint),
         ]);
         if (distRes.data.success) setDistricts(distRes.data.districts);
         if (vegRes.data.success) setVegetables(vegRes.data.vegetables);
+        if (ordRes.data.success) {
+          setOrders(ordRes.data.orders || []);
+          if (ordRes.data.summary) setOrderSummary(ordRes.data.summary);
+        }
         if (cropsRes.data.success) {
           const fetchedCrops = cropsRes.data.crops;
           setCrops(fetchedCrops);
@@ -86,14 +112,21 @@ export default function FarmerDetails() {
     const pollInterval = setInterval(async () => {
       if (document.hidden) return;
       try {
-        const res = await api.get(farmerCropsEndpoint);
-        if (res.data.success) {
-          setCrops((prev) => JSON.stringify(prev) === JSON.stringify(res.data.crops) ? prev : res.data.crops);
+        const [cropsRes, ordRes] = await Promise.all([
+          api.get(farmerCropsEndpoint),
+          api.get(farmerOrdersEndpoint),
+        ]);
+        if (cropsRes.data.success) {
+          setCrops((prev) => JSON.stringify(prev) === JSON.stringify(cropsRes.data.crops) ? prev : cropsRes.data.crops);
+        }
+        if (ordRes.data.success) {
+          setOrders((prev) => JSON.stringify(prev) === JSON.stringify(ordRes.data.orders) ? prev : (ordRes.data.orders || []));
+          if (ordRes.data.summary) setOrderSummary(ordRes.data.summary);
         }
       } catch {}
     }, 15000);
     return () => clearInterval(pollInterval);
-  }, [farmerCropsEndpoint]);
+  }, [farmerCropsEndpoint, farmerOrdersEndpoint]);
 
   useEffect(() => {
     const fetchPrediction = async () => {
@@ -176,6 +209,27 @@ export default function FarmerDetails() {
     } catch { toast.error("Sync error"); }
   };
 
+  const handleUpdateOrderStatus = async (orderId: string, status: string) => {
+    setUpdatingOrderId(orderId);
+    try {
+      const res = await api.put(`/farmer/orders/${orderId}/status`, {
+        farmer_id: farmerId || '',
+        mobile: farmerMobile || '',
+        status,
+      });
+      if (res.data.success) {
+        toast.success(`Order ${orderId} marked as ${status}!`);
+        await fetchOrders();
+      } else {
+        toast.error(res.data.message || "Could not update order");
+      }
+    } catch {
+      toast.error("Failed to update order status");
+    } finally {
+      setUpdatingOrderId(null);
+    }
+  };
+
   const selectStyle = { background: 'rgba(10,15,30,0.8)', border: '1px solid rgba(34,197,94,0.2)', color: 'white', borderRadius: '10px', padding: '10px 14px', width: '100%', outline: 'none' };
 
   if (fetching) return <div className="flex flex-col items-center mt-20 gap-4"><Loader2 className="w-10 h-10 animate-spin text-green-500" /><p className="text-sm text-slate-500">Loading profile...</p></div>;
@@ -184,8 +238,176 @@ export default function FarmerDetails() {
     <>
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8 pb-32 space-y-6">
         <Toaster position="top-center" toastOptions={{ style: { background: '#1e293b', color: '#fff' } }} />
-        <div className="flex items-center gap-4 mb-2 animate-slide-up"><div className="p-3 rounded-2xl glass border-green-500/30 shadow-lg"><Sprout className="w-6 h-6 text-green-400" /></div><div><h1 className="text-2xl font-black text-white">Farmer Dashboard</h1><p className="text-sm text-slate-500">Manage harvest and prices</p></div></div>
+        <div className="flex flex-wrap items-center justify-between gap-4 mb-2 animate-slide-up">
+          <div className="flex items-center gap-4">
+            <div className="p-3 rounded-2xl glass border-green-500/30 shadow-lg"><Sprout className="w-6 h-6 text-green-400" /></div>
+            <div><h1 className="text-2xl font-black text-white">Farmer Dashboard</h1><p className="text-sm text-slate-500">Manage harvest, prices & incoming orders</p></div>
+          </div>
+        </div>
 
+        {/* KPI Summary Cards */}
+        <div className="grid grid-cols-3 gap-3 sm:gap-4 animate-slide-up">
+          <div className="p-4 rounded-2xl glass border-green-500/20">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Active Crops</p>
+            <p className="text-2xl font-black text-white mt-1">{crops.length}</p>
+          </div>
+          <div className="p-4 rounded-2xl glass border-blue-500/20">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Pending Dispatch</p>
+            <p className="text-2xl font-black text-amber-400 mt-1">{orderSummary.pending_count}</p>
+          </div>
+          <div className="p-4 rounded-2xl glass border-green-500/20">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total Earnings</p>
+            <p className="text-2xl font-black text-green-400 mt-1">₹{orderSummary.total_earnings}</p>
+          </div>
+        </div>
+
+        {/* Section Tab Switcher */}
+        <div className="flex p-1.5 rounded-2xl bg-slate-900/70 border border-white/10">
+          <button
+            type="button"
+            onClick={() => setActiveTab('inventory')}
+            className={`flex-1 py-2.5 px-4 rounded-xl text-xs font-black flex items-center justify-center gap-2 transition-all ${
+              activeTab === 'inventory'
+                ? 'bg-green-600 text-white shadow-lg shadow-green-600/20'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <PackageOpen className="w-4 h-4" /> Crop Inventory ({crops.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => { setActiveTab('orders'); fetchOrders(); }}
+            className={`flex-1 py-2.5 px-4 rounded-xl text-xs font-black flex items-center justify-center gap-2 transition-all ${
+              activeTab === 'orders'
+                ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/20'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <ClipboardList className="w-4 h-4" />
+            <span>Orders to Dispatch</span>
+            {orderSummary.pending_count > 0 && (
+              <span className="px-2 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[10px] font-black animate-pulse">
+                {orderSummary.pending_count} New
+              </span>
+            )}
+          </button>
+        </div>
+
+        {activeTab === 'orders' ? (
+          <div className="rounded-3xl glass border-blue-500/20 shadow-2xl overflow-hidden animate-slide-up">
+            <div className="p-6 bg-blue-500/5 border-b border-blue-500/10 flex justify-between items-center">
+              <div className="flex items-center gap-3">
+                <Truck className="w-5 h-5 text-blue-400" />
+                <div>
+                  <h2 className="text-lg font-black text-white">Incoming Orders & Dispatch</h2>
+                  <p className="text-[11px] text-slate-400">Pack and hand over fresh produce to the AgriSmart delivery partner</p>
+                </div>
+              </div>
+              <span className="px-3 py-1 bg-blue-500/10 border border-blue-500/30 text-[10px] font-bold text-blue-300 rounded-full">
+                {orders.length} Orders
+              </span>
+            </div>
+            <div className="divide-y divide-white/5">
+              {orders.length === 0 ? (
+                <div className="p-16 text-center space-y-2 opacity-60">
+                  <ClipboardList className="w-12 h-12 mx-auto text-slate-500" />
+                  <p className="font-bold text-white">No incoming orders yet</p>
+                  <p className="text-xs text-slate-400">When consumers order your vegetables, they will appear here for packing and dispatch.</p>
+                </div>
+              ) : (
+                orders.map((ord) => (
+                  <div key={ord.id} className="p-5 space-y-4 hover:bg-white/5 transition-all">
+                    <div className="flex flex-wrap justify-between items-start gap-3">
+                      <div>
+                        <div className="flex items-center gap-2.5">
+                          <span className="text-sm font-black text-white">{ord.id}</span>
+                          <span className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full border flex items-center gap-1 ${
+                            ord.status === 'delivered' ? 'bg-green-500/15 text-green-400 border-green-500/30' :
+                            ord.status === 'dispatched' ? 'bg-blue-500/15 text-blue-400 border-blue-500/30' :
+                            ord.status === 'packing' ? 'bg-amber-500/15 text-amber-400 border-amber-500/30' :
+                            'bg-yellow-500/15 text-yellow-300 border-yellow-500/30'
+                          }`}>
+                            {ord.status === 'delivered' ? <CheckCircle2 className="w-3 h-3" /> :
+                             ord.status === 'dispatched' ? <Truck className="w-3 h-3" /> :
+                             ord.status === 'packing' ? <PackageCheck className="w-3 h-3" /> :
+                             <Clock className="w-3 h-3" />}
+                            {ord.status}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-400 mt-1">
+                          {ord.created_at ? new Date(ord.created_at).toLocaleString() : ''} · Buyer: <b className="text-slate-200">{ord.consumer_name}</b>
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-lg font-black text-green-400">₹{ord.farmer_subtotal}</div>
+                        <div className="text-[10px] text-slate-400">{ord.payment_method} · {ord.payment_status}</div>
+                      </div>
+                    </div>
+
+                    <div className="p-3 rounded-xl bg-slate-900/60 border border-white/5 space-y-1.5">
+                      {(ord.items || []).map((it: any, idx: number) => (
+                        <div key={idx} className="flex justify-between text-xs">
+                          <span className="text-white font-semibold">
+                            {it.vegetable} {getVegTelugu(it.vegetable) ? `(${getVegTelugu(it.vegetable)})` : ''} — {it.quantity} kg @ ₹{it.price_per_kg}/kg
+                          </span>
+                          <span className="text-green-300 font-bold">₹{it.line_total}</span>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                      <div className="text-xs text-slate-300 flex items-center gap-1.5">
+                        <MapPin className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                        <span>Deliver to: <b className="text-white">{ord.delivery_address}</b></span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {ord.status === 'pending' && (
+                          <button
+                            type="button"
+                            disabled={updatingOrderId === ord.id}
+                            onClick={() => handleUpdateOrderStatus(ord.id, 'packing')}
+                            className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black flex items-center gap-1.5 disabled:opacity-50 transition-all"
+                          >
+                            {updatingOrderId === ord.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <PackageCheck className="w-3.5 h-3.5" />}
+                            Accept & Pack
+                          </button>
+                        )}
+                        {ord.status === 'packing' && (
+                          <button
+                            type="button"
+                            disabled={updatingOrderId === ord.id}
+                            onClick={() => handleUpdateOrderStatus(ord.id, 'dispatched')}
+                            className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-black flex items-center gap-1.5 disabled:opacity-50 transition-all"
+                          >
+                            {updatingOrderId === ord.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Truck className="w-3.5 h-3.5" />}
+                            Mark Dispatched
+                          </button>
+                        )}
+                        {ord.status === 'dispatched' && (
+                          <button
+                            type="button"
+                            disabled={updatingOrderId === ord.id}
+                            onClick={() => handleUpdateOrderStatus(ord.id, 'delivered')}
+                            className="px-4 py-2 rounded-xl bg-green-600 hover:bg-green-500 text-white text-xs font-black flex items-center gap-1.5 disabled:opacity-50 transition-all"
+                          >
+                            {updatingOrderId === ord.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                            Mark Delivered
+                          </button>
+                        )}
+                        {ord.status === 'delivered' && (
+                          <span className="text-xs font-bold text-green-400 flex items-center gap-1">
+                            <CheckCircle2 className="w-4 h-4" /> Completed
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        ) : (
+          <>
         <div className="rounded-3xl glass border-green-500/20 overflow-hidden shadow-2xl animate-slide-up" style={{ animationDelay: '100ms' }}>
           <div className="p-6 bg-green-500/5 border-b border-green-500/10 flex items-center gap-3"><Plus className="w-5 text-green-400" /><h2 className="text-lg font-black text-white">Add Crop Availability</h2></div>
           <form onSubmit={handleSubmit} className="p-6">
@@ -207,7 +429,7 @@ export default function FarmerDetails() {
               <div className="mt-5 p-4 rounded-2xl bg-blue-500/10 border border-blue-500/30 flex justify-between items-center text-center">
                 <div className="text-left"><h4 className="font-bold text-white text-sm">AI Market Prediction</h4><p className="text-[10px] text-blue-200/60">Based on recent trends in {formData.district}</p></div>
                 <div className="flex items-center gap-3">
-                  {checkingPrice ? <Loader2 className="animate-spin text-blue-400" /> : <div className="text-2xl font-black text-blue-400">₹{predictedPrice?.toFixed(1)}<span className="text-xs ml-1">/kg</span></div>}
+                  {checkingPrice ? <Loader2 className="animate-spin text-blue-400" /> : <div className="text-2xl font-black text-blue-400">₹{predictedPrice !== null ? predictedPrice.toFixed(1) : '--'}<span className="text-xs ml-1">/kg</span></div>}
                   <button
                     type="button"
                     onClick={() => setTrendModal({ open: true, vegetable: formData.vegetable, district: formData.district })}
@@ -237,7 +459,7 @@ export default function FarmerDetails() {
                 <div className="flex items-center gap-4"><div className="w-12 h-12 rounded-xl bg-green-500/20 flex items-center justify-center font-black text-green-400">{c.vegetable[0]}</div><div><h3 className="font-bold text-white text-sm flex items-center gap-1.5">
                       <span>{c.vegetable}</span>
                       {getVegTelugu(c.vegetable) && <span className="text-[11px] text-green-400 font-medium">({getVegTelugu(c.vegetable)})</span>}
-                    </h3><p className="text-[10px] text-slate-500">📍 {c.district}</p></div></div>
+                    </h3><p className="text-[10px] text-slate-500">📍 {c.district}{predictions[c.id] !== undefined ? ` · AI Fair: ₹${predictions[c.id].toFixed(0)}/kg` : ''}</p></div></div>
                 <div className="flex flex-col items-end gap-2">
                   <div className="flex gap-2">
                     <div className="flex border border-yellow-500/30 rounded-full overflow-hidden text-[10px] font-bold"><span className="px-3 py-1 bg-yellow-500/10 text-yellow-300">₹{c.price}/kg</span><button onClick={()=>handleUpdate(c.id, {price: c.price+1})} className="px-2 bg-yellow-500/20">+</button><button onClick={()=>handleUpdate(c.id, {price: Math.max(1, c.price-1)})} className="px-2 bg-yellow-500/20">-</button></div>
@@ -258,6 +480,8 @@ export default function FarmerDetails() {
             ))}
           </div>
         </div>
+          </>
+        )}
       </div>
       <VoiceAssistant onCommand={handleVoiceCommand} contextDistrict={formData.district || 'Guntur'} />
 

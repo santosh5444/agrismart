@@ -3,9 +3,11 @@ import api from '../api';
 import VegetableMap from '../components/VegetableMap';
 import PriceTrendModal from '../components/PriceTrendModal';
 import { getVegTelugu } from '../utils/telugu';
-import { Phone } from 'lucide-react';
-import { TrendingUp } from 'lucide-react';
-import { Search, MapPin, TrendingDown, Loader2, Sparkles, IndianRupee, ChevronDown, Star, ShoppingCart, Trash2, Plus, Minus, Package, Truck, Store as StoreIcon, X } from 'lucide-react';
+import {
+  Search, MapPin, TrendingDown, TrendingUp, Loader2, Sparkles, IndianRupee,
+  Star, ShoppingCart, Trash2, Plus, Minus, Package, Truck, X,
+  CreditCard, Banknote, ClipboardList, CheckCircle2, Clock, PackageCheck
+} from 'lucide-react';
 import { useCartStore } from '../store/useCartStore';
 import { useAuthStore } from '../store/useAuthStore';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -40,8 +42,13 @@ export default function HomePage() {
   const [predLoading, setPredLoading] = useState(false);
   
   const [isCartOpen, setIsCartOpen] = useState(false);
+  const [isOrdersOpen, setIsOrdersOpen] = useState(false);
   const deliveryMethod = 'delivery';
   const PLATFORM_FEE = 5;
+  const [paymentMethod, setPaymentMethod] = useState<'upi' | 'cod'>('upi');
+  const [deliveryAddressInput, setDeliveryAddressInput] = useState(localStorage.getItem('consumer_delivery_address') || '');
+  const [consumerOrders, setConsumerOrders] = useState<any[]>([]);
+  const [loadingOrders, setLoadingOrders] = useState(false);
   const [checkoutStep, setCheckoutStep] = useState<'cart' | 'receipt'>('cart');
   const [isProcessing, setIsProcessing] = useState(false);
   const [receiptData, setReceiptData] = useState<any>(null);
@@ -140,12 +147,14 @@ export default function HomePage() {
   const safeVegetables = Array.isArray(vegetables) ? vegetables : [];
   const safeRecommendations = Array.isArray(recommendations) ? recommendations : [];
   
-  const { items, addItem, removeItem, updateQuantity, getTotal } = useCartStore();
-  const { userId: currentUserId } = useAuthStore();
+  const { items, addItem, removeItem, updateQuantity, getTotal, clearCart } = useCartStore();
+  const { userId: currentUserId, name: currentUserName, mobile: currentUserMobile } = useAuthStore();
   const latestSearchRef = useRef({ query: '', district: '' });
   const latestRequestIdRef = useRef(0);
 
   const userLocation = locationMode === 'manual' ? manualDistrict : (localStorage.getItem('consumer_location') || 'Guntur');
+  const defaultAddress = resolvedAddress || [manualStreet, manualCity, userLocation, manualPincode].filter(Boolean).join(', ');
+  const finalDeliveryAddress = deliveryAddressInput.trim() || defaultAddress || userLocation;
 
   const calculateTotalDeliveryFee = () => {
     const subtotal = getTotal();
@@ -153,63 +162,108 @@ export default function HomePage() {
     return 20; // Flat ₹20 delivery fee
   };
 
+  const fetchConsumerOrders = async () => {
+    if (!currentUserId) return;
+    setLoadingOrders(true);
+    try {
+      const res = await api.get(`/farmer/consumer-orders?user_id=${encodeURIComponent(currentUserId)}`);
+      if (res.data.success) {
+        setConsumerOrders(res.data.orders || []);
+      }
+    } catch (err) {
+      console.error("Failed to fetch orders:", err);
+    } finally {
+      setLoadingOrders(false);
+    }
+  };
+
+  const buildCheckoutPayload = () => ({
+    user_id: currentUserId || 'guest',
+    consumer_name: currentUserName || 'Customer',
+    consumer_mobile: currentUserMobile || '',
+    delivery_address: finalDeliveryAddress,
+    items: items.map(i => ({
+      product_id: String(i.id),
+      farmer_id: String(i.farmer_id),
+      quantity: Number(i.quantity),
+      price_per_kg: Number(i.price),
+      vegetable: i.vegetable,
+    })),
+    delivery_type: 'home_delivery',
+    payment_method: paymentMethod,
+    delivery_fee: calculateTotalDeliveryFee(),
+    platform_fee: PLATFORM_FEE,
+    consumer_lat: consumerLoc?.lat || null,
+    consumer_lon: consumerLoc?.lon || null,
+    consumer_district: userLocation,
+  });
+
   const handleProceedCheckout = async () => {
     setIsProcessing(true);
     try {
-       if (items.length === 0) { toast.error("Cart is empty"); setIsProcessing(false); return; }
-       const req = { 
-           user_id: currentUserId || 'guest',
-           items: items.map(i => ({ product_id: String(i.id), farmer_id: String(i.farmer_id), quantity: Number(i.quantity), price_per_kg: Number(i.price) })),
-           delivery_type: deliveryMethod === 'delivery' ? 'home_delivery' : 'pickup',
-           consumer_lat: consumerLoc?.lat || null,
-           consumer_lon: consumerLoc?.lon || null,
-           consumer_district: userLocation
-       };
-       const res = await api.post('/farmer/checkout/validate', req);
-       if (res.data.success) {
-           setReceiptData({ id: 'RCPT-' + Math.floor(Math.random() * 1000000), date: new Date().toLocaleString(), delivery: deliveryMethod, total: getTotal() + calculateTotalDeliveryFee() + PLATFORM_FEE, items: [...items] });
-           setCheckoutStep('receipt');
-       } else { toast.error(res.data.message || "Insufficient stock."); }
+      if (items.length === 0) { toast.error("Cart is empty"); setIsProcessing(false); return; }
+      if (!finalDeliveryAddress.trim()) { toast.error("Please enter a delivery address"); setIsProcessing(false); return; }
+      localStorage.setItem('consumer_delivery_address', finalDeliveryAddress);
+      const res = await api.post('/farmer/checkout/validate', buildCheckoutPayload());
+      if (res.data.success) {
+        const deliveryFee = calculateTotalDeliveryFee();
+        setReceiptData({
+          id: 'ORD-' + Math.random().toString(36).substring(2, 8).toUpperCase(),
+          date: new Date().toLocaleString(),
+          delivery: deliveryMethod,
+          paymentMethod: paymentMethod === 'upi' ? 'UPI (Instant)' : 'Cash on Delivery',
+          address: finalDeliveryAddress,
+          subtotal: getTotal(),
+          deliveryFee,
+          platformFee: PLATFORM_FEE,
+          total: getTotal() + deliveryFee + PLATFORM_FEE,
+          items: [...items]
+        });
+        setCheckoutStep('receipt');
+      } else { toast.error(res.data.message || "Insufficient stock."); }
     } catch (e: any) { toast.error(e.response?.data?.message || "Server error, try again"); }
     setIsProcessing(false);
   };
 
   const handleConfirmOrder = async () => {
-     setIsProcessing(true);
-     try {
-       const req = { 
-           user_id: currentUserId || 'guest',
-           items: items.map(i => ({ product_id: String(i.id), farmer_id: String(i.farmer_id), quantity: Number(i.quantity), price_per_kg: Number(i.price) })),
-           delivery_type: deliveryMethod === 'delivery' ? 'home_delivery' : 'pickup',
-           consumer_lat: consumerLoc?.lat || null,
-           consumer_lon: consumerLoc?.lon || null,
-           consumer_district: userLocation
-       };
-       const res = await api.post('/farmer/checkout/confirm', req);
-       if (res.data.success) {
-           const receiptEl = document.getElementById("receipt-area");
-           if (receiptEl) {
-             try {
-               const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
-                 import('html2canvas'),
-                 import('jspdf'),
-               ]);
-               const canvas = await html2canvas(receiptEl, { scale: 2 });
-               const imgData = canvas.toDataURL('image/png');
-               const pdf = new jsPDF();
-               const pdfWidth = pdf.internal.pageSize.getWidth();
-               const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
-               pdf.addImage(imgData, 'PNG', 0, 0, pdfWidth, pdfHeight);
-               pdf.save(`AgriSmart_Receipt_${Date.now()}.pdf`);
-             } catch (pdfErr) {
-               console.error("PDF generation error:", pdfErr);
-             }
-           }
-           toast.success("Order Confirmed! Receipt Downloaded.");
-           items.forEach(i => removeItem(i.id, i.vegetable, i.farmer_id)); 
-       } else { toast.error(res.data.message || "Order failed."); setCheckoutStep('cart'); }
-     } catch (e: any) { toast.error("Server error occurred."); }
-     setIsProcessing(false);
+    setIsProcessing(true);
+    try {
+      const res = await api.post('/farmer/checkout/confirm', buildCheckoutPayload());
+      if (res.data.success) {
+        if (res.data.order?.id) {
+          setReceiptData((prev: any) => prev ? { ...prev, id: res.data.order.id } : prev);
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        const receiptEl = document.getElementById("receipt-area");
+        if (receiptEl) {
+          try {
+            const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
+              import('html2canvas'),
+              import('jspdf'),
+            ]);
+            const canvas = await html2canvas(receiptEl, { scale: 2 });
+            const imgData = canvas.toDataURL('image/png');
+            const pdf = new jsPDF();
+            const pdfWidth = pdf.internal.pageSize.getWidth();
+            const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
+            pdf.addImage(imgData, 'PNG', 0, 0, pdfWidth, pdfHeight);
+            pdf.save(`AgriSmart_Receipt_${res.data.order?.id || Date.now()}.pdf`);
+          } catch (pdfErr) {
+            console.error("PDF generation error:", pdfErr);
+          }
+        }
+        toast.success(`Order ${res.data.order?.id || ''} Confirmed! Receipt Downloaded.`);
+        clearCart();
+        setCheckoutStep('cart');
+        setIsCartOpen(false);
+        await Promise.all([
+          fetchVegetables(searchQuery, searchDistrict),
+          fetchConsumerOrders(),
+        ]);
+        setIsOrdersOpen(true);
+      } else { toast.error(res.data.message || "Order failed."); setCheckoutStep('cart'); }
+    } catch (e: any) { toast.error("Server error occurred."); }
+    setIsProcessing(false);
   };
 
   const handlePredict = async () => {
@@ -256,8 +310,17 @@ export default function HomePage() {
         if (vegRes.data.success) setVegetables(vegRes.data.vegetables);
       } catch (err) { console.error(err); }
     };
-    fetchRecommendations(); fetchInitialData();
+    fetchRecommendations(); fetchInitialData(); fetchConsumerOrders();
   }, []);
+
+  useEffect(() => {
+    if (!isOrdersOpen) return;
+    fetchConsumerOrders();
+    const orderPoll = setInterval(() => {
+      if (!document.hidden) fetchConsumerOrders();
+    }, 10000);
+    return () => clearInterval(orderPoll);
+  }, [isOrdersOpen]);
 
   useEffect(() => {
     latestSearchRef.current = { query: searchQuery, district: searchDistrict };
@@ -298,10 +361,10 @@ export default function HomePage() {
               </div>
 
               {checkoutStep === 'cart' ? (
-                <>
-                  <div className="flex-1 overflow-y-auto p-6 flex flex-col gap-4 custom-scrollbar">
+                <div className="flex-1 overflow-y-auto custom-scrollbar flex flex-col">
+                  <div className="p-6 flex flex-col gap-4 flex-1">
                     {items.length === 0 ? (
-                      <div className="flex-1 flex flex-col items-center justify-center opacity-50"><Package className="w-16 h-16 mb-4" /><p className="font-bold">Your cart is empty</p></div>
+                      <div className="flex-1 flex flex-col items-center justify-center opacity-50 py-16"><Package className="w-16 h-16 mb-4" /><p className="font-bold">Your cart is empty</p></div>
                     ) : (
                       items.map((it) => (
                         <div key={`${it.id}-${it.vegetable}`} className="p-4 rounded-2xl bg-white/5 border border-white/5 flex gap-4">
@@ -320,12 +383,66 @@ export default function HomePage() {
                   </div>
                   {items.length > 0 && (
                     <div className="p-6 border-t border-white/5 bg-white/5 space-y-4">
-                      <div className="flex items-center gap-2.5 p-3 rounded-xl bg-blue-500/10 border border-blue-500/20 text-xs text-blue-300 mb-3">
+                      <div className="flex items-center gap-2.5 p-3 rounded-xl bg-blue-500/10 border border-blue-500/20 text-xs text-blue-300">
                         <Truck className="w-4 h-4 text-blue-400 shrink-0" />
                         <span>Direct doorstep delivery from local farmers to your location.</span>
                       </div>
 
-                      <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/20 text-xs mb-3">
+                      {/* Delivery Address */}
+                      <div className="space-y-1.5">
+                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+                          <MapPin className="w-3 h-3 text-blue-400" /> Delivery Address
+                        </label>
+                        <input
+                          type="text"
+                          value={deliveryAddressInput}
+                          onChange={(e) => setDeliveryAddressInput(e.target.value)}
+                          placeholder={defaultAddress || `House No, Street, ${userLocation}`}
+                          className="input-dark text-xs py-2"
+                        />
+                        {!deliveryAddressInput.trim() && (
+                          <p className="text-[10px] text-slate-400 truncate">Using: {finalDeliveryAddress}</p>
+                        )}
+                      </div>
+
+                      {/* Payment Method Selector */}
+                      <div className="space-y-2">
+                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">Payment Method</label>
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => setPaymentMethod('upi')}
+                            className={`p-3 rounded-xl border text-left transition-all flex items-center gap-2.5 ${
+                              paymentMethod === 'upi'
+                                ? 'border-blue-500 bg-blue-500/15 text-white shadow-md shadow-blue-500/10'
+                                : 'border-white/10 bg-white/5 text-slate-400 hover:border-white/20'
+                            }`}
+                          >
+                            <CreditCard className={`w-4 h-4 shrink-0 ${paymentMethod === 'upi' ? 'text-blue-400' : ''}`} />
+                            <div>
+                              <div className="text-xs font-bold leading-tight">UPI Pay</div>
+                              <div className="text-[9px] text-slate-400">GPay / PhonePe</div>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPaymentMethod('cod')}
+                            className={`p-3 rounded-xl border text-left transition-all flex items-center gap-2.5 ${
+                              paymentMethod === 'cod'
+                                ? 'border-green-500 bg-green-500/15 text-white shadow-md shadow-green-500/10'
+                                : 'border-white/10 bg-white/5 text-slate-400 hover:border-white/20'
+                            }`}
+                          >
+                            <Banknote className={`w-4 h-4 shrink-0 ${paymentMethod === 'cod' ? 'text-green-400' : ''}`} />
+                            <div>
+                              <div className="text-xs font-bold leading-tight">Cash on Delivery</div>
+                              <div className="text-[9px] text-slate-400">Pay at doorstep</div>
+                            </div>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/20 text-xs">
                         {getTotal() >= 199 ? (
                           <p className="text-green-400 font-bold flex items-center gap-1.5">
                             🎉 <span>FREE Delivery Unlocked! (Order &gt;= ₹199)</span>
@@ -362,7 +479,7 @@ export default function HomePage() {
                         </span>
                         <span className="text-white font-medium">₹{PLATFORM_FEE}</span>
                       </div>
-                      <div className="flex justify-between border-t border-white/10 pt-4 mb-4"><span className="text-lg font-black text-white">Total</span><span className="text-2xl font-black text-green-400">₹{getTotal() + calculateTotalDeliveryFee() + PLATFORM_FEE}</span></div>
+                      <div className="flex justify-between border-t border-white/10 pt-4 mb-2"><span className="text-lg font-black text-white">Total</span><span className="text-2xl font-black text-green-400">₹{getTotal() + calculateTotalDeliveryFee() + PLATFORM_FEE}</span></div>
                       {items.some(i => consumerLoc && i.lat && i.lon && (calculateDistance(consumerLoc.lat, consumerLoc.lon, i.lat, i.lon) || 0) > 10.0) && (
                         <p className="text-[10px] text-red-400 font-bold text-center mt-2">
                           ⚠️ Some items in your basket are too far (&gt;10km) for home delivery. Please remove them.
@@ -380,20 +497,29 @@ export default function HomePage() {
                       </button>
                     </div>
                   )}
-                </>
+                </div>
               ) : (
                 <div className="flex-1 flex flex-col p-6 overflow-y-auto custom-scrollbar">
                   <div id="receipt-area" className="bg-white text-black p-6 rounded-xl shadow-lg mb-6">
-                    <h3 className="text-xl font-black text-center mb-6">AgriSmart Receipt</h3>
+                    <h3 className="text-xl font-black text-center mb-4">AgriSmart Receipt</h3>
                     <p className="text-[10px] text-slate-500 flex justify-between"><span>ID: {receiptData?.id}</span> <span>{receiptData?.date}</span></p>
+                    <p className="text-[10px] text-slate-600 mt-2"><b>Deliver To:</b> {receiptData?.address}</p>
+                    <p className="text-[10px] text-slate-600 mt-1"><b>Payment:</b> {receiptData?.paymentMethod}</p>
                     <div className="mt-4 border-y py-4 space-y-2">
                        {receiptData?.items.map((it:any) => (<div key={it.id} className="flex justify-between text-xs"><span>{it.quantity}kg x {it.vegetable}</span><span>₹{it.price * it.quantity}</span></div>))}
                     </div>
-                    <div className="mt-4 flex justify-between font-black text-lg"><span>TOTAL</span><span>₹{receiptData?.total}</span></div>
-                    <div className="flex justify-between text-xs text-slate-500 pt-2 border-t mt-2"><span>Platform & Service Fee</span><span>₹5</span></div>
+                    <div className="mt-3 space-y-1 text-xs text-slate-600">
+                      <div className="flex justify-between"><span>Subtotal</span><span>₹{receiptData?.subtotal}</span></div>
+                      <div className="flex justify-between"><span>Home Delivery</span><span>{receiptData?.deliveryFee === 0 ? 'FREE' : `₹${receiptData?.deliveryFee}`}</span></div>
+                      <div className="flex justify-between"><span>Platform & Service Fee</span><span>₹{receiptData?.platformFee ?? 5}</span></div>
+                    </div>
+                    <div className="mt-3 pt-2 border-t flex justify-between font-black text-lg"><span>TOTAL</span><span>₹{receiptData?.total}</span></div>
                     <p className="mt-4 text-[10px] text-slate-500">🚚 Direct doorstep delivery from local farmers. Packaged and dispatched to your registered address.</p>
                   </div>
-                  <button onClick={handleConfirmOrder} disabled={isProcessing} className="w-full py-4 rounded-2xl bg-green-500 text-white font-black hover:bg-green-400 disabled:opacity-50">{isProcessing ? <Loader2 className="animate-spin" /> : 'Confirm Order & Download'}</button>
+                  <div className="space-y-2.5">
+                    <button onClick={handleConfirmOrder} disabled={isProcessing} className="w-full py-4 rounded-2xl bg-green-500 text-white font-black hover:bg-green-400 disabled:opacity-50 flex items-center justify-center gap-2">{isProcessing ? <Loader2 className="animate-spin" /> : 'Confirm Order & Download'}</button>
+                    <button onClick={() => setCheckoutStep('cart')} disabled={isProcessing} className="w-full py-2.5 rounded-xl bg-white/5 text-slate-300 text-xs font-bold hover:bg-white/10">← Back to Cart</button>
+                  </div>
                 </div>
               )}
             </motion.div>
@@ -403,7 +529,25 @@ export default function HomePage() {
 
       <div className="space-y-8 pb-12">
         <div className="relative overflow-hidden rounded-3xl p-8 glass" style={{ border: '1px solid rgba(34,197,94,0.2)' }}>
-          <div className="flex items-center gap-3 mb-4"><div className="p-2 bg-green-500/20 rounded-xl"><Sparkles className="w-5 h-5 text-green-400" /></div><h2 className="text-white font-black text-xl">AI Price Predictor</h2></div>
+          <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
+            <div className="flex items-center gap-3">
+              <div className="p-2 bg-green-500/20 rounded-xl"><Sparkles className="w-5 h-5 text-green-400" /></div>
+              <h2 className="text-white font-black text-xl">AI Price Predictor</h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsOrdersOpen(true)}
+              className="px-4 py-2 rounded-xl bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/30 text-blue-300 text-xs font-black flex items-center gap-2 transition-all shadow-lg"
+            >
+              <ClipboardList className="w-4 h-4 text-blue-400" />
+              <span>My Orders</span>
+              {consumerOrders.length > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-blue-600 text-white text-[10px]">
+                  {consumerOrders.length}
+                </span>
+              )}
+            </button>
+          </div>
           <div className="flex flex-wrap gap-4 items-end">
              <div className="flex-1 min-w-[150px]"><label className="text-xs font-bold uppercase block mb-1.5 text-green-300/70">Vegetable</label><select value={predVeg} onChange={e=>setPredVeg(e.target.value)} style={selectStyle}><option value="">Select...</option>{safeVegetables.map(v=><option key={v} value={v}>{v} {getVegTelugu(v) ? `(${getVegTelugu(v)})` : ''}</option>)}</select></div>
              <div className="flex-1 min-w-[150px]"><label className="text-xs font-bold uppercase block mb-1.5 text-green-300/70">District</label><select value={predDistrict} onChange={e=>setPredDistrict(e.target.value)} style={selectStyle}><option value="">Select...</option>{safeDistricts.map(d=><option key={d.district} value={d.district}>{d.district}</option>)}</select></div>
@@ -550,18 +694,22 @@ export default function HomePage() {
                         </div>
                       </div>
                       <div className="flex justify-between items-center text-[11px] mb-3">
-                        <span className="text-slate-400">Price</span>
+                        <span className="text-slate-400">
+                          {typeof res.quantity === 'number' ? `Stock: ${res.quantity} kg` : 'Price'}
+                        </span>
                         <span className="font-black text-white">₹{res.avg_price}<span className="text-[9px] font-normal text-slate-500 ml-0.5">/kg</span></span>
                       </div>
                       <button 
+                        disabled={typeof res.quantity === 'number' && res.quantity <= 0}
                         onClick={() => { 
                           if(!res.id || !res.farmer_id) { toast.error("Invalid listing data"); return; } 
+                          if(typeof res.quantity === 'number' && res.quantity <= 0) { toast.error("Out of stock"); return; }
                           addItem({ id: res.id, vegetable: res.vegetable, district: res.district, quantity: 1, price: res.avg_price, farmer_name: res.farmer_name || 'Farmer', farmer_id: res.farmer_id, mobile: 'Protected', lat: res.lat, lon: res.lon }); 
                           toast.success("Added to cart!"); 
                         }} 
-                        className="w-full py-2 rounded-xl bg-blue-600 text-white hover:bg-blue-500 transition-all text-[11px] font-black uppercase flex items-center justify-center gap-1.5 shadow-md shadow-blue-600/20"
+                        className="w-full py-2 rounded-xl bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-40 transition-all text-[11px] font-black uppercase flex items-center justify-center gap-1.5 shadow-md shadow-blue-600/20"
                       >
-                        <Plus className="w-3.5 h-3.5" /> Add to Cart
+                        <Plus className="w-3.5 h-3.5" /> {typeof res.quantity === 'number' && res.quantity <= 0 ? 'Out of Stock' : 'Add to Cart'}
                       </button>
                     </div>
                   );
@@ -601,6 +749,96 @@ export default function HomePage() {
           </div>
         </div>
       </div>
+
+      <AnimatePresence>
+        {isOrdersOpen && (
+          <>
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setIsOrdersOpen(false)} className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[99990]" />
+            <motion.div initial={{ x: '100%' }} animate={{ x: 0 }} exit={{ x: '100%' }} transition={{ type: 'spring', damping: 25 }} className="fixed right-0 top-0 h-full w-full max-w-md glass flex flex-col shadow-2xl z-[99999]" style={{ background: 'rgba(10,15,30,0.98)' }}>
+              <div className="p-6 border-b border-white/5 flex items-center justify-between bg-green-500/10">
+                <div className="flex items-center gap-3">
+                  <ClipboardList className="w-6 h-6 text-green-400" />
+                  <div>
+                    <h2 className="text-xl font-black text-white">My Orders</h2>
+                    <p className="text-[10px] text-slate-400 uppercase tracking-widest">Live delivery tracking</p>
+                  </div>
+                </div>
+                <button onClick={() => setIsOrdersOpen(false)}><X className="w-6 h-6 text-slate-400" /></button>
+              </div>
+              <div className="flex-1 overflow-y-auto p-6 space-y-4 custom-scrollbar">
+                {loadingOrders && consumerOrders.length === 0 ? (
+                  <div className="py-20 flex flex-col items-center justify-center gap-3">
+                    <Loader2 className="w-8 h-8 animate-spin text-green-400" />
+                    <p className="text-xs text-slate-400">Loading your orders...</p>
+                  </div>
+                ) : consumerOrders.length === 0 ? (
+                  <div className="py-20 flex flex-col items-center justify-center text-center opacity-60">
+                    <Package className="w-14 h-14 mb-3 text-slate-500" />
+                    <p className="font-bold text-white">No orders yet</p>
+                    <p className="text-xs text-slate-400 mt-1">Add fresh produce from local farmers and track your delivery here.</p>
+                  </div>
+                ) : (
+                  consumerOrders.map((ord) => {
+                    const statusSteps = ['pending', 'packing', 'dispatched', 'delivered'];
+                    const curStepIdx = Math.max(0, statusSteps.indexOf(String(ord.status || 'pending').toLowerCase()));
+                    return (
+                      <div key={ord.id} className="p-4 rounded-2xl bg-white/5 border border-white/10 space-y-3">
+                        <div className="flex justify-between items-start">
+                          <div>
+                            <span className="text-xs font-black text-white tracking-wider">{ord.id}</span>
+                            <p className="text-[10px] text-slate-400">{ord.created_at ? new Date(ord.created_at).toLocaleString() : ''}</p>
+                          </div>
+                          <span className={`text-[10px] font-bold uppercase px-2.5 py-1 rounded-full border flex items-center gap-1 ${
+                            ord.status === 'delivered' ? 'bg-green-500/15 text-green-400 border-green-500/30' :
+                            ord.status === 'dispatched' ? 'bg-blue-500/15 text-blue-400 border-blue-500/30' :
+                            ord.status === 'packing' ? 'bg-amber-500/15 text-amber-400 border-amber-500/30' :
+                            'bg-slate-500/15 text-slate-300 border-slate-500/30'
+                          }`}>
+                            {ord.status === 'delivered' ? <CheckCircle2 className="w-3 h-3" /> :
+                             ord.status === 'dispatched' ? <Truck className="w-3 h-3" /> :
+                             ord.status === 'packing' ? <PackageCheck className="w-3 h-3" /> :
+                             <Clock className="w-3 h-3" />}
+                            {ord.status || 'pending'}
+                          </span>
+                        </div>
+
+                        {/* Status progress bar */}
+                        <div className="grid grid-cols-4 gap-1 pt-1">
+                          {['Placed', 'Packing', 'On Way', 'Delivered'].map((label, idx) => (
+                            <div key={label} className="space-y-1">
+                              <div className={`h-1.5 rounded-full transition-all ${idx <= curStepIdx ? 'bg-green-500' : 'bg-slate-800'}`} />
+                              <div className={`text-[9px] text-center font-bold ${idx <= curStepIdx ? 'text-green-400' : 'text-slate-600'}`}>{label}</div>
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="border-t border-white/5 pt-2 space-y-1.5">
+                          {(ord.items || []).map((it: any, idx: number) => (
+                            <div key={idx} className="flex justify-between text-xs">
+                              <span className="text-slate-200">{getEmoji(it.vegetable)} {it.quantity}kg × {it.vegetable}</span>
+                              <span className="font-bold text-white">₹{it.line_total}</span>
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="border-t border-white/5 pt-2 text-[10px] text-slate-400 space-y-1">
+                          <div className="flex justify-between">
+                            <span>Deliver to: <b className="text-slate-200">{ord.delivery_address}</b></span>
+                          </div>
+                          <div className="flex justify-between items-center pt-1">
+                            <span className="px-2 py-0.5 rounded bg-white/5 text-slate-300 font-semibold">{ord.payment_method} · {ord.payment_status}</span>
+                            <span className="text-sm font-black text-green-400">₹{ord.total_amount}</span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
 
       <PriceTrendModal
         isOpen={trendModal.open}

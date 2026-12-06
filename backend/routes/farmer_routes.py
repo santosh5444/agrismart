@@ -3,6 +3,7 @@ import os
 import threading
 import uuid
 import math
+from datetime import datetime, timezone
 from fastapi import APIRouter, Header
 from pydantic import BaseModel
 from typing import Optional, List
@@ -166,19 +167,80 @@ def calculate_distance(lat1, lon1, lat2, lon2):
     c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
     return round(R * c, 1)
 
+def _load_orders():
+    return db_load("orders", [])
+
+def _save_orders(orders):
+    db_save("orders", orders)
+
+def _compute_order_status(items: list) -> str:
+    statuses = [str(it.get("item_status", "pending")).lower() for it in items]
+    if not statuses:
+        return "pending"
+    if all(s == "delivered" for s in statuses):
+        return "delivered"
+    if all(s in ("dispatched", "delivered") for s in statuses):
+        return "dispatched"
+    if any(s in ("packing", "dispatched", "delivered") for s in statuses):
+        return "packing"
+    return "pending"
+
+def _sanitize_order_for_consumer(order: dict) -> dict:
+    clean_items = []
+    for it in order.get("items", []):
+        clean_items.append({
+            "product_id": it.get("product_id"),
+            "vegetable": it.get("vegetable"),
+            "district": it.get("district"),
+            "farmer_id": it.get("farmer_id"),
+            "farmer_name": it.get("farmer_name", "Verified Farmer"),
+            "quantity": it.get("quantity"),
+            "price_per_kg": it.get("price_per_kg"),
+            "line_total": it.get("line_total"),
+            "item_status": it.get("item_status", "pending"),
+        })
+    return {
+        "id": order.get("id"),
+        "created_at": order.get("created_at"),
+        "consumer_id": order.get("consumer_id"),
+        "consumer_name": order.get("consumer_name"),
+        "delivery_address": order.get("delivery_address"),
+        "consumer_district": order.get("consumer_district"),
+        "payment_method": order.get("payment_method"),
+        "payment_status": order.get("payment_status"),
+        "subtotal": order.get("subtotal"),
+        "delivery_fee": order.get("delivery_fee"),
+        "platform_fee": order.get("platform_fee"),
+        "total_amount": order.get("total_amount"),
+        "status": order.get("status", "pending"),
+        "items": clean_items,
+    }
+
 class CheckoutItem(BaseModel):
     product_id: str
     farmer_id: str
     quantity: float
     price_per_kg: float
+    vegetable: Optional[str] = ""
 
 class CheckoutRequest(BaseModel):
     user_id: Optional[str] = "guest"
+    consumer_name: Optional[str] = "Customer"
+    consumer_mobile: Optional[str] = ""
+    delivery_address: Optional[str] = ""
     items: List[CheckoutItem]
-    delivery_type: str = "delivery"
+    delivery_type: str = "home_delivery"
+    payment_method: str = "cod"
+    delivery_fee: float = 0.0
+    platform_fee: float = 5.0
     consumer_lat: Optional[float] = None
     consumer_lon: Optional[float] = None
     consumer_district: Optional[str] = None
+
+class OrderStatusUpdateRequest(BaseModel):
+    farmer_id: str
+    mobile: str = ""
+    status: str
 
 @router.post("/checkout/validate")
 def checkout_validate(req: CheckoutRequest):
@@ -186,6 +248,8 @@ def checkout_validate(req: CheckoutRequest):
     crops = _load_crops()
     crop_map = {str(c.get("id")): c for c in crops}
     for item in req.items:
+        if item.quantity <= 0:
+            return {"success": False, "message": "Item quantity must be positive"}
         c = crop_map.get(str(item.product_id))
         if not c: return {"success": False, "message": "Product not found"}
         if str(c.get("farmer_id")) != str(item.farmer_id):
@@ -208,12 +272,16 @@ def checkout_validate(req: CheckoutRequest):
 
 @router.post("/checkout/confirm")
 def checkout_confirm(req: CheckoutRequest):
+    if not req.items:
+        return {"success": False, "message": "Cart is empty"}
     with _db_lock:
         crops = _load_crops()
         crop_map = {str(c.get("id")): c for c in crops}
         
         # Re-validate everything including location checks
         for item in req.items:
+            if item.quantity <= 0:
+                return {"success": False, "message": "Item quantity must be positive"}
             c = crop_map.get(str(item.product_id))
             if not c or str(c.get("farmer_id")) != str(item.farmer_id) or float(c.get("quantity", 0)) < item.quantity:
                 return {"success": False, "message": "Validation failed during confirmation"}
@@ -228,8 +296,159 @@ def checkout_confirm(req: CheckoutRequest):
                 if req.consumer_district.strip().lower() != c.get("district").strip().lower():
                     return {"success": False, "message": "Delivery location outside district boundary during confirmation."}
                         
+        order_items = []
+        subtotal = 0.0
         for item in req.items:
             c = crop_map.get(str(item.product_id))
             c["quantity"] = max(0.0, float(c.get("quantity", 0)) - float(item.quantity))
+            unit_price = float(c.get("price", item.price_per_kg))
+            line_total = round(unit_price * float(item.quantity), 2)
+            subtotal += line_total
+            order_items.append({
+                "product_id": str(item.product_id),
+                "vegetable": c.get("vegetable", item.vegetable or "Vegetable"),
+                "district": c.get("district", ""),
+                "farmer_id": str(c.get("farmer_id", item.farmer_id)),
+                "mobile": str(c.get("mobile", "")),
+                "farmer_name": c.get("name", "Verified Farmer"),
+                "quantity": float(item.quantity),
+                "price_per_kg": unit_price,
+                "line_total": line_total,
+                "item_status": "pending",
+            })
+
+        subtotal = round(subtotal, 2)
+        delivery_fee = 0.0 if subtotal >= 199 else 20.0
+        platform_fee = 5.0
+        total_amount = round(subtotal + delivery_fee + platform_fee, 2)
+
+        pay_code = (req.payment_method or "cod").strip().lower()
+        payment_method_label = "UPI (Instant)" if pay_code == "upi" else "Cash on Delivery"
+        payment_status = "Paid via UPI" if pay_code == "upi" else "Pay on Delivery"
+
+        order_record = {
+            "id": f"ORD-{uuid.uuid4().hex[:6].upper()}",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "consumer_id": req.user_id or "guest",
+            "consumer_name": req.consumer_name or "Customer",
+            "consumer_mobile": req.consumer_mobile or "",
+            "delivery_address": (req.delivery_address or "").strip() or (req.consumer_district or "Local District"),
+            "consumer_district": req.consumer_district or "",
+            "payment_method": payment_method_label,
+            "payment_status": payment_status,
+            "subtotal": subtotal,
+            "delivery_fee": delivery_fee,
+            "platform_fee": platform_fee,
+            "total_amount": total_amount,
+            "status": "pending",
+            "items": order_items,
+        }
+
         _save_crops(crops)
-    return {"success": True, "message": "Transaction complete"}
+        orders = _load_orders()
+        orders.insert(0, order_record)
+        _save_orders(orders)
+
+    return {
+        "success": True,
+        "message": "Transaction complete",
+        "order": _sanitize_order_for_consumer(order_record),
+    }
+
+@router.get("/orders")
+def get_farmer_orders(farmer_id: str = "", mobile: str = "", authorization: Optional[str] = Header(None)):
+    if not _verify_farmer_auth(authorization, farmer_id, mobile):
+        return {"success": False, "message": "Unauthorized farmer access"}
+
+    orders = _load_orders()
+    farmer_orders = []
+    total_earnings = 0.0
+    pending_count = 0
+
+    for o in orders:
+        my_items = [it for it in o.get("items", []) if _matches_farmer(it, farmer_id, mobile)]
+        if not my_items:
+            continue
+        farmer_subtotal = round(sum(float(it.get("line_total", 0)) for it in my_items), 2)
+        farmer_status = _compute_order_status(my_items)
+        total_earnings += farmer_subtotal
+        if farmer_status in ("pending", "packing"):
+            pending_count += 1
+        farmer_orders.append({
+            "id": o.get("id"),
+            "created_at": o.get("created_at"),
+            "consumer_name": o.get("consumer_name", "Customer"),
+            "delivery_address": o.get("delivery_address", ""),
+            "consumer_district": o.get("consumer_district", ""),
+            "payment_method": o.get("payment_method", "Cash on Delivery"),
+            "payment_status": o.get("payment_status", "Pay on Delivery"),
+            "farmer_subtotal": farmer_subtotal,
+            "status": farmer_status,
+            "items": [
+                {
+                    "product_id": it.get("product_id"),
+                    "vegetable": it.get("vegetable"),
+                    "quantity": it.get("quantity"),
+                    "price_per_kg": it.get("price_per_kg"),
+                    "line_total": it.get("line_total"),
+                    "item_status": it.get("item_status", "pending"),
+                }
+                for it in my_items
+            ],
+        })
+
+    return {
+        "success": True,
+        "orders": farmer_orders,
+        "summary": {
+            "total_orders": len(farmer_orders),
+            "pending_count": pending_count,
+            "total_earnings": round(total_earnings, 2),
+        },
+    }
+
+@router.put("/orders/{order_id}/status")
+def update_farmer_order_status(order_id: str, req: OrderStatusUpdateRequest, authorization: Optional[str] = Header(None)):
+    allowed = {"pending", "packing", "dispatched", "delivered"}
+    next_status = req.status.strip().lower()
+    if next_status not in allowed:
+        return {"success": False, "message": "Invalid order status"}
+
+    if not _verify_farmer_auth(authorization, req.farmer_id, req.mobile):
+        return {"success": False, "message": "Unauthorized farmer operation"}
+
+    with _db_lock:
+        orders = _load_orders()
+        target_order = None
+        for o in orders:
+            if o.get("id") == order_id:
+                updated_any = False
+                for it in o.get("items", []):
+                    if _matches_farmer(it, req.farmer_id, req.mobile):
+                        it["item_status"] = next_status
+                        updated_any = True
+                if updated_any:
+                    o["status"] = _compute_order_status(o.get("items", []))
+                    target_order = o
+                break
+
+        if not target_order:
+            return {"success": False, "message": "Order not found or unauthorized"}
+
+        _save_orders(orders)
+
+    return {"success": True, "message": f"Order marked as {next_status}", "status": next_status}
+
+@router.get("/consumer-orders")
+def get_consumer_orders(user_id: str = "", authorization: Optional[str] = Header(None)):
+    if not user_id:
+        return {"success": True, "orders": []}
+    if authorization:
+        decoded = decode_token(authorization.replace("Bearer ", "").strip())
+        if decoded and decoded.get("role") == "consumer" and str(decoded.get("sub", "")) != str(user_id):
+            return {"success": False, "message": "Unauthorized consumer access"}
+
+    orders = _load_orders()
+    my_orders = [_sanitize_order_for_consumer(o) for o in orders if str(o.get("consumer_id", "")) == str(user_id)]
+    my_orders.sort(key=lambda o: str(o.get("created_at") or ""), reverse=True)
+    return {"success": True, "orders": my_orders}
