@@ -1,0 +1,368 @@
+import { useState, useEffect } from 'react';
+import api from '../api';
+import {
+  ShieldCheck, Lock, IndianRupee, TrendingUp, Users, Package,
+  RefreshCw, LogOut, Loader2, CheckCircle2, Clock, Truck, PackageCheck, MapPin
+} from 'lucide-react';
+import toast, { Toaster } from 'react-hot-toast';
+
+export default function AdminDashboard() {
+  const [adminToken, setAdminToken] = useState<string>(
+    () => sessionStorage.getItem('agrismart_admin_token') || ''
+  );
+  const [passkey, setPasskey] = useState('');
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState('');
+
+  const [loading, setLoading] = useState(false);
+  const [data, setData] = useState<any>(null);
+  const [activeTab, setActiveTab] = useState<'orders' | 'farmers' | 'districts'>('orders');
+
+  const fetchOverview = async (tokenOverride?: string) => {
+    const tok = tokenOverride || adminToken;
+    if (!tok) return;
+    setLoading(true);
+    try {
+      const res = await api.get('/admin/overview', {
+        headers: { Authorization: `Bearer ${tok}` },
+      });
+      if (res.data.success) {
+        setData(res.data);
+      } else {
+        sessionStorage.removeItem('agrismart_admin_token');
+        setAdminToken('');
+        toast.error(res.data.message || 'Admin session expired');
+      }
+    } catch {
+      toast.error('Failed to load hub analytics');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (adminToken) {
+      fetchOverview(adminToken);
+    }
+  }, [adminToken]);
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!passkey.trim()) return;
+    setAuthLoading(true);
+    setAuthError('');
+    try {
+      const res = await api.post('/admin/login', { passkey: passkey.trim() });
+      if (res.data.success && res.data.token) {
+        sessionStorage.setItem('agrismart_admin_token', res.data.token);
+        setAdminToken(res.data.token);
+        setPasskey('');
+        toast.success('Admin Hub unlocked');
+      } else {
+        setAuthError(res.data.message || 'Invalid passkey');
+      }
+    } catch {
+      setAuthError('Server error while unlocking admin view');
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleLock = () => {
+    sessionStorage.removeItem('agrismart_admin_token');
+    setAdminToken('');
+    setData(null);
+  };
+
+  if (!adminToken) {
+    return (
+      <div className="min-h-[82vh] flex items-center justify-center px-4 py-12">
+        <Toaster position="top-center" toastOptions={{ style: { background: '#1e293b', color: '#fff' } }} />
+        <div className="w-full max-w-md rounded-3xl glass border-emerald-500/25 p-7 shadow-2xl space-y-5 animate-scale-in">
+          <div className="flex items-center gap-3.5">
+            <div className="p-3 rounded-2xl bg-emerald-500/15 border border-emerald-500/30">
+              <ShieldCheck className="w-7 h-7 text-emerald-400" />
+            </div>
+            <div>
+              <h1 className="text-xl font-black text-white">AgriSmart Admin Hub</h1>
+              <p className="text-xs text-slate-400">Net profit, farmer payouts &amp; hub settlements</p>
+            </div>
+          </div>
+
+          {authError && (
+            <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/25 text-xs text-red-300 font-semibold">
+              {authError}
+            </div>
+          )}
+
+          <form onSubmit={handleLogin} className="space-y-4">
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold uppercase tracking-wider text-slate-400 block">
+                Admin Passkey
+              </label>
+              <div className="relative">
+                <Lock className="w-4 h-4 absolute left-4 top-1/2 -translate-y-1/2 text-emerald-400/70" />
+                <input
+                  type="password"
+                  required
+                  placeholder="Enter admin passkey"
+                  value={passkey}
+                  onChange={(e) => setPasskey(e.target.value)}
+                  className="input-dark input-with-icon"
+                />
+              </div>
+              <p className="text-[10px] text-slate-500">
+                Default passkey: <code className="text-slate-300">agrismart-admin-2026</code> (set <code className="text-slate-300">ADMIN_PASSKEY</code> env var in Render to customize).
+              </p>
+            </div>
+            <button
+              type="submit"
+              disabled={authLoading}
+              className="w-full py-3.5 rounded-xl font-black text-white bg-emerald-600 hover:bg-emerald-500 transition-all shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2 disabled:opacity-50"
+            >
+              {authLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
+              Unlock Mediator Dashboard
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  const summary = data?.summary || {};
+  const recentOrders = data?.recent_orders || [];
+  const farmerSettlements = data?.farmer_settlements || [];
+  const districtStats = data?.district_stats || [];
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 pb-24 space-y-6">
+      <Toaster position="top-center" toastOptions={{ style: { background: '#1e293b', color: '#fff' } }} />
+
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5">
+          <div className="p-3 rounded-2xl glass border-emerald-500/30 shadow-lg">
+            <ShieldCheck className="w-6 h-6 text-emerald-400" />
+          </div>
+          <div>
+            <h1 className="text-2xl font-black text-white">Mediator Profit &amp; Settlement Hub</h1>
+            <p className="text-xs text-slate-400">
+              {summary.registered_farmers || 0} farmers · {summary.registered_consumers || 0} consumers · {summary.total_stock_kg || 0} kg active stock
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => fetchOverview()}
+            className="px-3.5 py-2 rounded-xl bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/30 text-blue-300 text-xs font-black flex items-center gap-1.5 transition-all disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+          <button
+            type="button"
+            onClick={handleLock}
+            className="px-3.5 py-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/25 text-red-300 text-xs font-bold flex items-center gap-1.5 transition-all"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            Lock
+          </button>
+        </div>
+      </div>
+
+      {/* KPI Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="p-5 rounded-2xl glass border-emerald-500/30">
+          <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+            <span>AgriSmart Net Profit</span>
+            <TrendingUp className="w-4 h-4 text-emerald-400" />
+          </div>
+          <p className="text-3xl font-black text-emerald-400 mt-2">₹{summary.total_hub_margin ?? 0}</p>
+          <p className="text-[10px] text-slate-400 mt-1">Spread + ₹{summary.total_platform_fees ?? 0} platform fees</p>
+        </div>
+
+        <div className="p-5 rounded-2xl glass border-blue-500/25">
+          <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-blue-300">
+            <span>Farmer Settlements</span>
+            <Users className="w-4 h-4 text-blue-400" />
+          </div>
+          <p className="text-3xl font-black text-white mt-2">₹{summary.total_farmer_payout ?? 0}</p>
+          <p className="text-[10px] text-slate-400 mt-1">{summary.total_kg_sold ?? 0} kg procured from farmers</p>
+        </div>
+
+        <div className="p-5 rounded-2xl glass border-amber-500/25">
+          <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-amber-300">
+            <span>Gross Order Value</span>
+            <IndianRupee className="w-4 h-4 text-amber-400" />
+          </div>
+          <p className="text-3xl font-black text-white mt-2">₹{summary.gross_sales ?? 0}</p>
+          <p className="text-[10px] text-slate-400 mt-1">Incl. ₹{summary.total_delivery_fees ?? 0} delivery fees</p>
+        </div>
+
+        <div className="p-5 rounded-2xl glass border-white/10">
+          <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-300">
+            <span>Order Volume</span>
+            <Package className="w-4 h-4 text-purple-400" />
+          </div>
+          <p className="text-3xl font-black text-white mt-2">{summary.total_orders ?? 0}</p>
+          <p className="text-[10px] text-slate-400 mt-1">
+            {summary.delivered_orders ?? 0} delivered · {summary.active_orders ?? 0} active
+          </p>
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex p-1.5 rounded-2xl bg-slate-900/70 border border-white/10">
+        {[
+          { id: 'orders', label: `Recent Orders (${recentOrders.length})` },
+          { id: 'farmers', label: `Farmer Settlements (${farmerSettlements.length})` },
+          { id: 'districts', label: `District Hubs (${districtStats.length})` },
+        ].map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setActiveTab(tab.id as any)}
+            className={`flex-1 py-2.5 px-4 rounded-xl text-xs font-black transition-all ${
+              activeTab === tab.id
+                ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/20'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Tab Content */}
+      {loading && !data ? (
+        <div className="py-20 flex flex-col items-center justify-center gap-3">
+          <Loader2 className="w-8 h-8 animate-spin text-emerald-400" />
+          <p className="text-xs text-slate-400">Loading hub accounting...</p>
+        </div>
+      ) : activeTab === 'orders' ? (
+        <div className="rounded-3xl glass border-white/10 overflow-hidden shadow-2xl">
+          {recentOrders.length === 0 ? (
+            <div className="p-14 text-center text-sm text-slate-400">No orders placed yet.</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-white/5 text-[10px] uppercase tracking-wider text-slate-400">
+                  <tr>
+                    <th className="p-4">Order</th>
+                    <th className="p-4">Customer / Area</th>
+                    <th className="p-4">Items</th>
+                    <th className="p-4 text-right">Buyer Paid</th>
+                    <th className="p-4 text-right">Farmer Cost</th>
+                    <th className="p-4 text-right text-emerald-300">Hub Profit</th>
+                    <th className="p-4">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {recentOrders.map((o: any) => (
+                    <tr key={o.id} className="hover:bg-white/5 transition-colors">
+                      <td className="p-4 font-black text-white whitespace-nowrap">{o.id}</td>
+                      <td className="p-4">
+                        <div className="font-semibold text-white">{o.consumer_name}</div>
+                        <div className="text-[10px] text-slate-400">📍 {o.consumer_district}</div>
+                      </td>
+                      <td className="p-4 text-slate-300 max-w-xs truncate" title={o.items_summary}>
+                        {o.items_summary}
+                      </td>
+                      <td className="p-4 text-right font-bold text-white">₹{o.total_amount}</td>
+                      <td className="p-4 text-right text-blue-300 font-semibold">₹{o.farmer_payout}</td>
+                      <td className="p-4 text-right font-black text-emerald-400">₹{o.hub_margin}</td>
+                      <td className="p-4">
+                        <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase border ${
+                          o.status === 'delivered' ? 'bg-green-500/15 text-green-400 border-green-500/30' :
+                          o.status === 'dispatched' ? 'bg-blue-500/15 text-blue-400 border-blue-500/30' :
+                          o.status === 'packing' ? 'bg-amber-500/15 text-amber-400 border-amber-500/30' :
+                          'bg-slate-500/15 text-slate-300 border-slate-500/30'
+                        }`}>
+                          {o.status === 'delivered' ? <CheckCircle2 className="w-3 h-3" /> :
+                           o.status === 'dispatched' ? <Truck className="w-3 h-3" /> :
+                           o.status === 'packing' ? <PackageCheck className="w-3 h-3" /> :
+                           <Clock className="w-3 h-3" />}
+                          {o.status}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : activeTab === 'farmers' ? (
+        <div className="rounded-3xl glass border-white/10 overflow-hidden shadow-2xl">
+          {farmerSettlements.length === 0 ? (
+            <div className="p-14 text-center text-sm text-slate-400">No farmer settlements recorded yet.</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-white/5 text-[10px] uppercase tracking-wider text-slate-400">
+                  <tr>
+                    <th className="p-4">Farmer</th>
+                    <th className="p-4 text-right">Orders</th>
+                    <th className="p-4 text-right">Kg Supplied</th>
+                    <th className="p-4 text-right">Delivered Payout</th>
+                    <th className="p-4 text-right">In-Progress</th>
+                    <th className="p-4 text-right text-blue-300">Total Earned</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {farmerSettlements.map((f: any) => (
+                    <tr key={f.farmer_id} className="hover:bg-white/5 transition-colors">
+                      <td className="p-4 font-bold text-white">{f.farmer_name}</td>
+                      <td className="p-4 text-right text-slate-300">{f.orders}</td>
+                      <td className="p-4 text-right text-slate-300">{f.kg_sold} kg</td>
+                      <td className="p-4 text-right text-emerald-400 font-bold">₹{f.delivered_earned}</td>
+                      <td className="p-4 text-right text-amber-300 font-semibold">₹{f.pending_earned}</td>
+                      <td className="p-4 text-right text-white font-black">₹{f.total_earned}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {districtStats.length === 0 ? (
+            <div className="col-span-full p-14 rounded-3xl glass border-white/10 text-center text-sm text-slate-400">
+              No district order activity yet.
+            </div>
+          ) : (
+            districtStats.map((d: any) => (
+              <div key={d.district} className="p-5 rounded-2xl glass border-white/10 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-black text-white flex items-center gap-1.5">
+                    <MapPin className="w-4 h-4 text-emerald-400" /> {d.district}
+                  </span>
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-white/5 text-slate-300">
+                    {d.orders} orders
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 pt-2 border-t border-white/5 text-xs">
+                  <div>
+                    <p className="text-[10px] text-slate-400">Volume</p>
+                    <p className="font-bold text-white">{d.kg_sold} kg</p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] text-slate-400">Sales</p>
+                    <p className="font-bold text-white">₹{d.gross_sales}</p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] text-emerald-300">Profit</p>
+                    <p className="font-black text-emerald-400">₹{d.hub_margin}</p>
+                  </div>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

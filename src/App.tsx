@@ -14,6 +14,7 @@ const ConsumerLogin = lazy(() => import('./pages/ConsumerLogin'));
 const FarmerDetails = lazy(() => import('./pages/FarmerDetails'));
 const HomePage = lazy(() => import('./pages/HomePage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
+const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
 
 // Fallback loader for suspense instances
 const PageLoader = () => (
@@ -37,6 +38,8 @@ function App() {
       'token'
     ];
     legacyKeys.forEach(k => localStorage.removeItem(k));
+    // Pre-warm backend on initial landing load
+    fetch(`${((import.meta as any).env.VITE_API_URL || 'https://agrismart-active.onrender.com').replace(/\/$/, '')}/health`).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -90,6 +93,11 @@ function App() {
             <Route 
               path="/settings" 
               element={<SettingsPage />} 
+            />
+
+            <Route
+              path="/admin"
+              element={<AdminDashboard />}
             />
 
             <Route path="*" element={<Navigate to={fallbackPath} replace />} />

@@ -1,5 +1,5 @@
 import { Link, useNavigate, useLocation } from 'react-router-dom';
-import { Leaf, LogOut, User, Settings as SettingsIcon, Sprout, Zap } from 'lucide-react';
+import { Leaf, LogOut, User, Settings as SettingsIcon, Sprout, Zap, ShieldCheck } from 'lucide-react';
 import { useAuthStore } from '../store/useAuthStore';
 
 export default function Navbar() {
@@ -63,6 +63,24 @@ export default function Navbar() {
 
           {/* Right side */}
           <div className="flex items-center gap-2 sm:gap-3">
+            <Link
+              to="/admin"
+              className={`relative p-2.5 rounded-xl transition-all duration-300 flex items-center gap-1.5 group ${
+                location.pathname === '/admin' ? 'text-white' : 'text-slate-400 hover:text-white'
+              }`}
+              style={location.pathname === '/admin' ? {
+                background: 'rgba(16,185,129,0.15)',
+                border: '1px solid rgba(16,185,129,0.3)',
+              } : { border: '1px solid transparent' }}
+              title="Mediator Admin Hub"
+            >
+              <ShieldCheck
+                className={`w-4.5 h-4.5 ${location.pathname === '/admin' ? 'text-emerald-400' : ''}`}
+                size={18}
+              />
+              <span className="hidden sm:block text-sm font-medium">Admin</span>
+            </Link>
+
             <Link
               to="/settings"
               className={`relative p-2.5 rounded-xl transition-all duration-300 flex items-center gap-1.5 group ${
