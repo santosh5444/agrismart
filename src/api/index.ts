@@ -16,8 +16,21 @@ const api = axios.create({
 // Add a request interceptor to inject the JWT token if available
 api.interceptors.request.use(
   (config) => {
+    if (config.headers) {
+      const hasAuth = Boolean(
+        config.headers.Authorization ||
+        (config.headers as any).authorization ||
+        (typeof (config.headers as any).get === 'function' && (config.headers as any).get('Authorization'))
+      );
+      if (hasAuth) {
+        return config;
+      }
+    }
+
+    const isAdminRoute = typeof window !== 'undefined' && (window.location.hash.includes('/admin') || window.location.pathname.includes('/admin'));
     const isFarmerRoute = typeof window !== 'undefined' && (window.location.hash.includes('/farmer') || window.location.pathname.includes('/farmer'));
     const token =
+      (isAdminRoute ? sessionStorage.getItem('agrismart_admin_token') : null) ||
       sessionStorage.getItem('token') ||
       (isFarmerRoute
         ? localStorage.getItem('persist_farmer_token') || localStorage.getItem('persist_consumer_token')
