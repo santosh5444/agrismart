@@ -140,11 +140,17 @@ def seed_db():
         print("[Seeder] users already populated.")
  
     # 2. Load or initialize crops
+    try:
+        from .data_loader import get_latest_price
+    except ImportError:
+        from data_loader import get_latest_price
+
+    static_defaults = {v["name"]: v["price"] for v in VEGETABLES_POOL}
     crops = db_load("crops", [])
  
     # Force re-seeding if crops list is empty or matches old small seeder
     if not crops or len(crops) < 280:
-        print("[Seeder] Seeding default crops (expanding to 288 listings)...")
+        print("[Seeder] Seeding default crops with latest market prices (288 listings)...")
         crops = [] # Reset crops list
         
         # We will iterate through each registered farmer and create 4 crop listings
@@ -165,6 +171,9 @@ def seed_db():
                     street = random.choice(STREETS)
                     village = VILLAGES[farmer_idx % len(VILLAGES)]
                     pincode = f"522{random.randint(100, 999)}"
+                    latest_p, latest_dt = get_latest_price(veg["name"], dist["name"])
+                    market_price = latest_p if latest_p is not None else float(veg["price"])
+                    farm_price = round(max(10.0, market_price + random.uniform(-2.0, 2.0)), 1)
                     
                     crops.append({
                         "id": str(uuid.uuid4()),
@@ -174,17 +183,40 @@ def seed_db():
                         "district": dist["name"],
                         "vegetable": veg["name"],
                         "quantity": float(random.randint(200, 1500)),
-                        "price": float(veg["price"]),
+                        "price": farm_price,
                         "unit": "kg",
                         "street": street,
                         "city": village,
                         "pincode": pincode,
                         "lat": round(dist["lat"] + lat_offset, 5),
-                        "lon": round(dist["lon"] + lon_offset, 5)
+                        "lon": round(dist["lon"] + lon_offset, 5),
+                        "seeded": True,
+                        "price_date": latest_dt or ""
                     })
                 farmer_idx += 1
         
         db_save("crops", crops)
         print("[Seeder] crops seeded successfully.")
     else:
-        print("[Seeder] crops already populated.")
+        # Refresh seeded demo crop prices to today's latest market prices without altering custom user crops
+        seeded_farmer_ids = {f.get("id") for f in users.get("farmers", {}).values()}
+        updated = False
+        for c in crops:
+            veg_name = c.get("vegetable", "")
+            dist_name = c.get("district", "")
+            latest_p, latest_dt = get_latest_price(veg_name, dist_name)
+            if latest_p is None:
+                continue
+            is_seeded_crop = bool(c.get("seeded")) or (
+                c.get("farmer_id") in seeded_farmer_ids and c.get("price") == static_defaults.get(veg_name)
+            )
+            if is_seeded_crop and c.get("price_date") != latest_dt:
+                c["price"] = round(max(10.0, latest_p + random.uniform(-2.0, 2.0)), 1)
+                c["seeded"] = True
+                c["price_date"] = latest_dt
+                updated = True
+        if updated:
+            db_save("crops", crops)
+            print("[Seeder] Synced seeded crop listings to latest market prices.")
+        else:
+            print("[Seeder] crops already populated with latest prices.")

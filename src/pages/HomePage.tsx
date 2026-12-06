@@ -46,9 +46,11 @@ export default function HomePage() {
   const [vegetables, setVegetables] = useState<string[]>([]);
   const [loadingSearch, setLoadingSearch] = useState(false);
   const [loadingRecs, setLoadingRecs] = useState(true);
-  const [predVeg, setPredVeg] = useState('');
-  const [predDistrict, setPredDistrict] = useState('');
+  const [predVeg, setPredVeg] = useState('Tomato');
+  const [predDistrict, setPredDistrict] = useState(localStorage.getItem('consumer_location') || 'Guntur');
+  const [predHorizon, setPredHorizon] = useState<0 | 1 | 3>(0);
   const [predPrice, setPredPrice] = useState<number | null>(null);
+  const [predLatest, setPredLatest] = useState<{ price: number; date: string } | null>(null);
   const [predLoading, setPredLoading] = useState(false);
   
   const [isCartOpen, setIsCartOpen] = useState(false);
@@ -296,11 +298,22 @@ export default function HomePage() {
 
   const handlePredict = async () => {
     if (!predVeg || !predDistrict) return;
-    setPredLoading(true); setPredPrice(null);
+    setPredLoading(true); setPredPrice(null); setPredLatest(null);
     try {
-      const now = new Date();
-      const res = await api.post('/predict-price', { vegetable: predVeg, district: predDistrict, month: now.getMonth() + 1, year: now.getFullYear() });
-      if (res.data.success) setPredPrice(res.data.predicted_price);
+      const target = new Date();
+      target.setMonth(target.getMonth() + predHorizon);
+      const res = await api.post('/predict-price', {
+        vegetable: predVeg,
+        district: predDistrict,
+        month: target.getMonth() + 1,
+        year: target.getFullYear(),
+      });
+      if (res.data.success) {
+        setPredPrice(res.data.predicted_price);
+        if (typeof res.data.latest_price === 'number') {
+          setPredLatest({ price: res.data.latest_price, date: res.data.as_of_date || 'Today' });
+        }
+      }
     } catch (err) { console.error(err); } finally { setPredLoading(false); }
   };
 
@@ -873,7 +886,16 @@ export default function HomePage() {
                     <span>{rec.vegetable}</span>
                     {getVegTelugu(rec.vegetable) && <span className="text-xs text-green-400/90 font-medium">({getVegTelugu(rec.vegetable)})</span>}
                   </h3><p className="text-[10px] text-slate-500 flex items-center gap-1 mb-4"><MapPin className="w-2.5" /> {rec.district}</p>
-                  <div className="pt-3 border-t border-white/5"><p className="text-[9px] font-bold uppercase text-slate-500 mb-1">Predicted</p><p className="text-2xl font-black text-white">₹{rec.predicted_price}<span className="text-xs font-normal text-slate-500 ml-1">/kg</span></p></div>
+                  <div className="pt-3 border-t border-white/5 flex items-end justify-between">
+                    <div>
+                      <p className="text-[9px] font-bold uppercase text-slate-500 mb-1">Latest Market</p>
+                      <p className="text-xl font-black text-white">₹{rec.avg_price}<span className="text-[10px] font-normal text-slate-500 ml-0.5">/kg</span></p>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-[9px] font-bold uppercase text-blue-400 mb-1">AI Forecast</p>
+                      <p className="text-lg font-black text-green-400">₹{rec.predicted_price}<span className="text-[10px] font-normal text-slate-500 ml-0.5">/kg</span></p>
+                    </div>
+                  </div>
                   <button
                     type="button"
                     onClick={() => setTrendModal({ open: true, vegetable: rec.vegetable, district: rec.district })}
@@ -889,21 +911,60 @@ export default function HomePage() {
 
         {/* AI Price Predictor Tool */}
         <div className="relative overflow-hidden rounded-3xl p-6 sm:p-8 glass" style={{ border: '1px solid rgba(34,197,94,0.2)' }}>
-          <div className="flex items-center gap-3 mb-4">
-            <div className="p-2 bg-green-500/20 rounded-xl"><Sparkles className="w-5 h-5 text-green-400" /></div>
-            <div>
-              <h2 className="text-white font-black text-xl">AI Price Predictor</h2>
-              <p className="text-xs text-slate-400">Check fair market prices across Andhra Pradesh districts</p>
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+            <div className="flex items-center gap-3">
+              <div className="p-2 bg-green-500/20 rounded-xl"><Sparkles className="w-5 h-5 text-green-400" /></div>
+              <div>
+                <h2 className="text-white font-black text-xl">AI Price Predictor</h2>
+                <p className="text-xs text-slate-400">Compare today&apos;s latest market rate with ML forecasts</p>
+              </div>
             </div>
+            {predVeg && predDistrict && (
+              <button
+                type="button"
+                onClick={() => setTrendModal({ open: true, vegetable: predVeg, district: predDistrict })}
+                className="px-3.5 py-2 rounded-xl bg-blue-500/15 hover:bg-blue-500/25 text-blue-300 border border-blue-500/30 text-xs font-bold flex items-center gap-1.5 transition-all"
+              >
+                <TrendingUp className="w-3.5 h-3.5" /> 30-Day Trend Chart
+              </button>
+            )}
           </div>
           <div className="flex flex-wrap gap-4 items-end">
             <div className="flex-1 min-w-[150px]"><label className="text-xs font-bold uppercase block mb-1.5 text-green-300/70">Vegetable</label><select value={predVeg} onChange={e=>setPredVeg(e.target.value)} style={selectStyle}><option value="">Select...</option>{safeVegetables.map(v=><option key={v} value={v}>{v} {getVegTelugu(v) ? `(${getVegTelugu(v)})` : ''}</option>)}</select></div>
             <div className="flex-1 min-w-[150px]"><label className="text-xs font-bold uppercase block mb-1.5 text-green-300/70">District</label><select value={predDistrict} onChange={e=>setPredDistrict(e.target.value)} style={selectStyle}><option value="">Select...</option>{safeDistricts.map(d=><option key={d.district} value={d.district}>{d.district}</option>)}</select></div>
+            <div className="flex-1 min-w-[140px]">
+              <label className="text-xs font-bold uppercase block mb-1.5 text-green-300/70">Forecast Window</label>
+              <select value={predHorizon} onChange={e=>setPredHorizon(Number(e.target.value) as 0 | 1 | 3)} style={selectStyle}>
+                <option value={0}>This Month (Current)</option>
+                <option value={1}>Next Month (+1M)</option>
+                <option value={3}>In 3 Months (+3M)</option>
+              </select>
+            </div>
             <button onClick={handlePredict} disabled={!predVeg || !predDistrict || predLoading} className="px-8 py-3 rounded-xl font-black text-white bg-green-600 hover:bg-green-500 transition-all shadow-lg shadow-green-600/20 disabled:opacity-50 flex items-center gap-2">
               {predLoading ? <Loader2 className="animate-spin w-4 h-4" /> : <Sparkles className="w-4 h-4" />} Predict
             </button>
-            {predPrice !== null && !predLoading && <div className="flex items-center gap-2 rounded-xl px-5 py-3 bg-green-500/10 border border-green-500/40 animate-scale-in"><IndianRupee className="w-5 text-yellow-400" /><span className="text-2xl font-black text-white">{predPrice}</span><span className="text-xs text-slate-400">/kg</span></div>}
           </div>
+          {predPrice !== null && !predLoading && (
+            <div className="mt-5 flex flex-wrap gap-4 animate-scale-in">
+              {predLatest && (
+                <div className="flex items-center gap-3 rounded-2xl px-5 py-3 bg-blue-500/10 border border-blue-500/30">
+                  <div>
+                    <p className="text-[10px] font-bold uppercase text-blue-300">Latest Market ({predLatest.date})</p>
+                    <p className="text-2xl font-black text-white">₹{predLatest.price}<span className="text-xs text-slate-400 font-normal ml-1">/kg</span></p>
+                  </div>
+                </div>
+              )}
+              <div className="flex items-center gap-3 rounded-2xl px-5 py-3 bg-green-500/10 border border-green-500/40">
+                <IndianRupee className="w-5 text-yellow-400" />
+                <div>
+                  <p className="text-[10px] font-bold uppercase text-green-300">
+                    AI Fair Price ({predHorizon === 0 ? 'Current Month' : predHorizon === 1 ? 'Next Month' : '+3 Months'})
+                  </p>
+                  <p className="text-2xl font-black text-green-400">₹{predPrice}<span className="text-xs text-slate-400 font-normal ml-1">/kg</span></p>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

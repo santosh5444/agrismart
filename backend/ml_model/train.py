@@ -24,7 +24,11 @@ def train_model(prices_df: pd.DataFrame, production_df: pd.DataFrame):
 
     prices = prices_df.copy()
     if "date_updated" in prices.columns:
-        prices["date_updated"] = pd.to_datetime(prices["date_updated"])
+        prices["date_updated"] = pd.to_datetime(prices["date_updated"], errors="coerce")
+        today_ts = pd.Timestamp.today().normalize()
+        up_to_today = prices[prices["date_updated"] <= today_ts]
+        if not up_to_today.empty:
+            prices = up_to_today
         prices["month"] = prices["date_updated"].dt.month
         prices["year"] = prices["date_updated"].dt.year
 
@@ -33,7 +37,7 @@ def train_model(prices_df: pd.DataFrame, production_df: pd.DataFrame):
     df["avg_area"] = df["avg_area"].fillna(df["avg_area"].median() if not df["avg_area"].isna().all() else 2000.0)
     
     if "month" not in df.columns: df["month"] = 6
-    if "year" not in df.columns: df["year"] = 2025
+    if "year" not in df.columns: df["year"] = 2026
     
     df = df.dropna(subset=["price_per_kg_inr", "month", "year"])
 
@@ -42,14 +46,14 @@ def train_model(prices_df: pd.DataFrame, production_df: pd.DataFrame):
     df["vegetable_enc"] = veg_enc.fit_transform(df["vegetable"].astype(str))
     df["district_enc"] = dist_enc.fit_transform(df["district"].astype(str))
 
-    X = df[FEATURES]
-    y = df["price_per_kg_inr"]
+    X = df[FEATURES].to_numpy()
+    y = df["price_per_kg_inr"].to_numpy()
 
     X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
 
-    # Use fewer estimators on Render to avoid out-of-memory issues
-    n_est = 20 if os.environ.get("RENDER") else 100
-    model = RandomForestRegressor(n_estimators=n_est, n_jobs=-1, random_state=42)
+    # Use bounded estimators/depth for fast boot & low memory footprint
+    n_est = 20 if os.environ.get("RENDER") else 40
+    model = RandomForestRegressor(n_estimators=n_est, max_depth=18, n_jobs=-1, random_state=42)
     model.fit(X_train, y_train)
 
     preds = model.predict(X_test)

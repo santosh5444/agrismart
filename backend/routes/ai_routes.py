@@ -144,7 +144,14 @@ async def chat_endpoint(req: ChatRequest):
                 veg_data = prices_df[v_mask & d_mask]
                 
                 if not veg_data.empty:
-                    if "date_updated" in veg_data.columns:
+                    if "date_dt" in veg_data.columns:
+                        import pandas as _pd
+                        up_to_today = veg_data[veg_data["date_dt"] <= _pd.Timestamp.today().normalize()]
+                        if not up_to_today.empty:
+                            veg_data = up_to_today
+                        latest_row = veg_data.sort_values("date_dt", ascending=False).iloc[0]
+                        price = round(float(latest_row['price_per_kg_inr']), 2)
+                    elif "date_updated" in veg_data.columns:
                         latest_row = veg_data.sort_values("date_updated", ascending=False).iloc[0]
                         price = round(float(latest_row['price_per_kg_inr']), 2)
                     else:

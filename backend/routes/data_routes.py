@@ -70,10 +70,16 @@ def parse_voice_command(text: str, context_district: str):
             v_mask = prices_df['vegetable'].str.lower() == final_veg.lower()
             d_mask = prices_df['district'].str.lower() == final_dist.lower()
             veg_data = prices_df[v_mask & d_mask]
+            if not veg_data.empty and "date_dt" in veg_data.columns:
+                today_ts = pd.Timestamp.today().normalize()
+                up_to_today = veg_data[veg_data["date_dt"] <= today_ts]
+                if not up_to_today.empty:
+                    veg_data = up_to_today.sort_values("date_dt", ascending=False)
             
             if not veg_data.empty:
-                price = int(veg_data.iloc[0]['avg_price'])
-                speech = f"The current price for {final_veg} in {final_dist} is about {price} rupees per kg."
+                col = 'price_per_kg_inr' if 'price_per_kg_inr' in veg_data.columns else 'avg_price'
+                price = round(float(veg_data.iloc[0][col]), 1)
+                speech = f"The latest price for {final_veg} in {final_dist} is about {price} rupees per kg."
                 return {
                     "intent": "get_price",
                     "data": {"vegetable": final_veg, "district": final_dist, "price": price},
@@ -137,8 +143,8 @@ def get_model_info():
 class PredictRequest(BaseModel):
     vegetable: str
     district: str
-    month: int = 6
-    year: int = 2025
+    month: Optional[int] = None
+    year: Optional[int] = None
     quantity: Optional[float] = 0
 
 _prediction_cache = {}
@@ -146,19 +152,15 @@ _recommendations_cache = {}
 
 @router.post("/predict-price")
 def predict_price_api(req: PredictRequest):
+    import datetime
+    now = datetime.date.today()
     vegetable = req.vegetable
     district = req.district
-    month = req.month
-    year = req.year
+    month = req.month if req.month is not None else now.month
+    year = req.year if req.year is not None else now.year
     
-    cache_key = (vegetable.strip().lower(), district.strip().lower(), month, year)
-    if cache_key in _prediction_cache:
-        return {"success": True, "predicted_price": _prediction_cache[cache_key], "vegetable": vegetable, "district": district}
-
-    model = _state.get("model")
-    encoders = _state.get("encoders")
-    if model is None:
-        return {"success": False, "message": "Model not trained yet."}
+    next_month = month + 1 if month < 12 else 1
+    next_year = year if month < 12 else year + 1
 
     vegs_df = _state["vegs_df"]
     mask = (
@@ -168,12 +170,51 @@ def predict_price_api(req: PredictRequest):
     row = vegs_df[mask]
     avg_yield = float(row["avg_yield"].iloc[0]) if not row.empty else 20.0
     avg_area = float(row["avg_area"].iloc[0]) if not row.empty else 2000.0
+    latest_price = round(float(row["latest_price"].iloc[0]), 2) if (not row.empty and "latest_price" in row.columns) else round(float(row["avg_price"].iloc[0]), 2) if not row.empty else 35.0
+    latest_date = str(row["latest_date"].iloc[0])[:10] if (not row.empty and "latest_date" in row.columns) else now.isoformat()
+
+    cache_key = (vegetable.strip().lower(), district.strip().lower(), month, year)
+    if cache_key in _prediction_cache:
+        cached = _prediction_cache[cache_key]
+        return {
+            "success": True,
+            "predicted_price": cached["predicted_price"],
+            "next_month_price": cached["next_month_price"],
+            "latest_price": latest_price,
+            "as_of_date": latest_date,
+            "vegetable": vegetable,
+            "district": district,
+        }
+
+    model = _state.get("model")
+    encoders = _state.get("encoders")
+    if model is None or encoders is None:
+        return {
+            "success": True,
+            "predicted_price": latest_price,
+            "next_month_price": latest_price,
+            "latest_price": latest_price,
+            "as_of_date": latest_date,
+            "vegetable": vegetable,
+            "district": district,
+        }
 
     price = _state["predict_price"](
         model, encoders, vegetable, district, month, year, avg_yield, avg_area
     )
-    _prediction_cache[cache_key] = price
-    return {"success": True, "predicted_price": price, "vegetable": vegetable, "district": district}
+    next_price = _state["predict_price"](
+        model, encoders, vegetable, district, next_month, next_year, avg_yield, avg_area
+    )
+    _prediction_cache[cache_key] = {"predicted_price": price, "next_month_price": next_price}
+    return {
+        "success": True,
+        "predicted_price": price,
+        "next_month_price": next_price,
+        "latest_price": latest_price,
+        "as_of_date": latest_date,
+        "vegetable": vegetable,
+        "district": district,
+    }
 
 @router.get("/recommendations")
 def get_recommendations(district: str = Query("Guntur")):
@@ -343,8 +384,14 @@ def get_price_trends(vegetable: str = Query("Tomato"), district: str = Query("Gu
     if veg_prices.empty:
         veg_prices = prices_df[prices_df["vegetable"].str.lower() == veg_norm.lower()].copy()
 
+    today = datetime.date.today()
+    today_ts = pd.Timestamp(today)
+
     if "date_updated" in veg_prices.columns:
-        veg_prices["date_dt"] = pd.to_datetime(veg_prices["date_updated"])
+        veg_prices["date_dt"] = pd.to_datetime(veg_prices["date_updated"], errors="coerce")
+        up_to_today = veg_prices[veg_prices["date_dt"] <= today_ts]
+        if not up_to_today.empty:
+            veg_prices = up_to_today
         veg_prices = veg_prices.sort_values("date_dt")
         hist_slice = veg_prices.drop_duplicates(subset=["date_updated"]).tail(30)
     else:
@@ -375,12 +422,13 @@ def get_price_trends(vegetable: str = Query("Tomato"), district: str = Query("Gu
 
     forecast = []
     today = datetime.date.today()
+    target_date = today + datetime.timedelta(days=30)
     predict_fn = _state.get("predict_price")
 
     m_base = current_price
     if model and encoders and predict_fn:
         try:
-            m_base = float(predict_fn(model, encoders, veg_norm, dist_norm, today.month, today.year, avg_yield, avg_area))
+            m_base = float(predict_fn(model, encoders, veg_norm, dist_norm, target_date.month, target_date.year, avg_yield, avg_area))
         except Exception:
             m_base = current_price
 

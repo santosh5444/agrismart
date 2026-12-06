@@ -151,12 +151,46 @@ if missing_vegs:
 
 
 # ── Build an enriched vegetable-location table ─────────────────────────────
-# One row per (vegetable, district) with avg price, lat/lon, production stats
+# Compute from latest market records up to today (not stale multi-year averages)
+import datetime as _dt
+
+prices_df["date_dt"] = pd.to_datetime(prices_df["date_updated"], errors="coerce")
+
+def get_prices_up_to_today(df=None):
+    src = prices_df if df is None else df
+    if "date_dt" not in src.columns:
+        return src
+    today_ts = pd.Timestamp(_dt.date.today())
+    up_to_today = src[src["date_dt"] <= today_ts]
+    return up_to_today if not up_to_today.empty else src
+
+_current_prices_df = get_prices_up_to_today(prices_df).sort_values("date_dt")
+_recent_30_df = _current_prices_df.groupby(["vegetable", "district"], as_index=False).tail(30)
+_latest_day_df = (
+    _current_prices_df.groupby(["vegetable", "district"], as_index=False)
+    .tail(1)[["vegetable", "district", "price_per_kg_inr", "date_updated"]]
+    .rename(columns={"price_per_kg_inr": "latest_price", "date_updated": "latest_date"})
+)
+
 price_agg = (
-    prices_df.groupby(["vegetable", "district"])
+    _recent_30_df.groupby(["vegetable", "district"])
     .agg(avg_price=("price_per_kg_inr", "mean"), lat=("latitude", "first"), lon=("longitude", "first"))
     .reset_index()
+    .merge(_latest_day_df, on=["vegetable", "district"], how="left")
 )
+
+def get_latest_price(vegetable: str, district: str = ""):
+    """Return (latest_price, latest_date_str) up to today for a vegetable/district."""
+    mask = vegs_df["vegetable"].str.lower() == str(vegetable).strip().lower()
+    if district:
+        d_mask = mask & (vegs_df["district"].str.lower() == str(district).strip().lower())
+        row = vegs_df[d_mask]
+        if not row.empty:
+            return round(float(row["latest_price"].iloc[0]), 2), str(row["latest_date"].iloc[0])[:10]
+    rows = vegs_df[mask]
+    if not rows.empty:
+        return round(float(rows["latest_price"].mean()), 2), str(rows["latest_date"].iloc[0])[:10]
+    return None, None
 
 prod_agg = (
     production_df.groupby(["vegetable", "district"])
