@@ -66,6 +66,7 @@ function App() {
           <Suspense fallback={<PageLoader />}>
           <Routes>
             <Route path="/" element={<LandingPage />} />
+            <Route path="/farmer" element={<Navigate to="/farmer/login" replace />} />
             <Route path="/farmer/login" element={<FarmerLogin />} />
             <Route path="/consumer/login" element={<ConsumerLogin />} />
             

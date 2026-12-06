@@ -12,13 +12,15 @@ export default function Navbar() {
     navigate('/');
   };
 
+  const isFarmerRoute = location.pathname.startsWith('/farmer');
+
   return (
-    <nav className="w-full glass" style={{
-      background: 'rgba(10, 20, 30, 0.6)',
-      backdropFilter: 'blur(10px)',
-      WebkitBackdropFilter: 'blur(10px)',
-      borderBottom: '1px solid rgba(34,197,94,0.15)',
-      boxShadow: '0 4px 24px rgba(0,0,0,0.4), 0 1px 0 rgba(34,197,94,0.1)'
+    <nav className="w-full" style={{
+      background: 'rgba(10, 15, 30, 0.96)',
+      backdropFilter: 'blur(16px)',
+      WebkitBackdropFilter: 'blur(16px)',
+      borderBottom: '1px solid rgba(34,197,94,0.18)',
+      boxShadow: '0 4px 24px rgba(0,0,0,0.55)'
     }}>
 
 
@@ -52,7 +54,9 @@ export default function Navbar() {
               }}>AgriSmart</span>
               <div className="hidden sm:flex items-center gap-1">
                 <Zap className="w-2.5 h-2.5 text-yellow-400" />
-                <span className="text-[10px] font-semibold tracking-widest uppercase" style={{ color: 'rgba(134,239,172,0.8)' }}>AI-Powered Platform</span>
+                <span className="text-[10px] font-semibold tracking-widest uppercase" style={{ color: 'rgba(134,239,172,0.8)' }}>
+                  {activeRole === 'farmer' || isFarmerRoute ? 'Farmer Seller Portal' : 'AI-Powered Market'}
+                </span>
               </div>
             </div>
           </Link>
@@ -116,10 +120,15 @@ export default function Navbar() {
                   <LogOut className="w-4.5 h-4.5 group-hover:rotate-12 transition-transform" size={18} />
                 </button>
               </div>
+            ) : isFarmerRoute ? (
+              <div className="flex items-center gap-2">
+                <Link to="/" className="px-3.5 py-1.5 rounded-xl text-xs font-semibold text-slate-300 hover:text-white bg-white/5 border border-white/10 transition-all">
+                  ← Customer Store
+                </Link>
+              </div>
             ) : (
               <div className="flex gap-2">
-                <Link to="/consumer/login" className="px-4 py-1.5 rounded-xl text-sm font-semibold transition-all hover:scale-105 active:scale-95" style={{ background: 'rgba(59,130,246,0.2)', color: '#93c5fd', border: '1px solid rgba(59,130,246,0.3)' }}>Sign In</Link>
-                <Link to="/farmer/login" className="px-4 py-1.5 rounded-xl text-sm font-semibold transition-all hover:scale-105 active:scale-95" style={{ background: 'rgba(34,197,94,0.2)', color: '#86efac', border: '1px solid rgba(34,197,94,0.3)' }}>Farmer Portal</Link>
+                <Link to="/consumer/login" className="px-4 py-1.5 rounded-xl text-sm font-semibold transition-all hover:scale-105 active:scale-95" style={{ background: 'rgba(59,130,246,0.2)', color: '#93c5fd', border: '1px solid rgba(59,130,246,0.3)' }}>Customer Sign In</Link>
               </div>
             )}
           </div>

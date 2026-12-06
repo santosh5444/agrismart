@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import api from '../api';
 import { Sprout, Mail, Lock, User, Phone, Loader2, ArrowRight, Leaf } from 'lucide-react';
 import { useAuthStore } from '../store/useAuthStore';
@@ -144,9 +144,14 @@ export default function FarmerLogin() {
               </div>
 
               <button type="submit" disabled={loading} className="w-full py-3.5 rounded-xl font-bold text-white bg-green-600 hover:bg-green-500 flex items-center justify-center gap-2 mt-2 transition-all shadow-lg shadow-green-600/25 disabled:opacity-50">
-                {loading ? <Loader2 className="animate-spin w-5 h-5" /> : <ArrowRight className="w-5 h-5" />}{isLogin ? 'Enter Portal' : 'Create Account'}
+                {loading ? <Loader2 className="animate-spin w-5 h-5" /> : <ArrowRight className="w-5 h-5" />}{isLogin ? 'Enter Farmer Portal' : 'Create Farmer Account'}
               </button>
             </form>
+            <div className="mt-5 pt-4 border-t border-white/5 text-center">
+              <Link to="/consumer/login" className="text-xs text-slate-400 hover:text-blue-400 transition-colors">
+                Looking to buy fresh produce? <span className="font-bold text-blue-400">Go to Customer Store →</span>
+              </Link>
+            </div>
           </div>
         </div>
       </div>

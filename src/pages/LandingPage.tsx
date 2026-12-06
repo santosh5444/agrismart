@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Sprout, Leaf, Star, Zap, TrendingUp, ArrowRight, Sparkles, Globe, ShoppingCart } from 'lucide-react';
+import { Sprout, Leaf, Star, Zap, TrendingUp, ArrowRight, Sparkles, Globe, ShoppingCart, Truck, ShieldCheck } from 'lucide-react';
 import { useAuthStore } from '../store/useAuthStore';
 
 const VEGGIES = [
@@ -24,7 +24,6 @@ const STATS = [
 ];
 
 export default function LandingPage() {
-  const [, setTick] = useState(0);
   const navigate = useNavigate();
   const { role, token } = useAuthStore();
 
@@ -35,13 +34,8 @@ export default function LandingPage() {
     }
   }, [token, role, navigate]);
 
-  useEffect(() => {
-    const id = setInterval(() => setTick(t => t + 1), 80);
-    return () => clearInterval(id);
-  }, []);
-
   return (
-    <div className="relative min-h-screen flex flex-col items-center justify-start overflow-y-auto overflow-x-hidden px-4 pt-4 pb-12 custom-scrollbar">
+    <div className="relative min-h-screen flex flex-col items-center justify-start overflow-y-auto overflow-x-hidden px-4 pt-10 pb-16 custom-scrollbar">
 
       {/* ── Background neon orbs ───────────────────── */}
       <div className="orb orb-green w-[600px] h-[600px] -top-40 -left-40 animate-float-slow" />
@@ -193,96 +187,74 @@ export default function LandingPage() {
         </div>
       </div>
 
-      {/* ── Login Cards ──────────────────────────────── */}
-      <div className="relative z-10 grid sm:grid-cols-2 gap-10 mt-6 w-full max-w-4xl mx-auto animate-slide-up delay-300">
-
-        {/* Farmer Card */}
-        <Link
-          to="/farmer/login"
-          className="group relative flex flex-col items-center p-10 rounded-[2.5rem] overflow-hidden card-lift transition-all duration-500 hover:scale-[1.02]"
-          style={{
-            background: 'linear-gradient(135deg, rgba(22,163,74,0.2) 0%, rgba(5,150,105,0.15) 100%)',
-            border: '1px solid rgba(34,197,94,0.25)',
-            boxShadow: '0 20px 50px rgba(0,0,0,0.5)',
-            backdropFilter: 'blur(30px)',
-          }}
-        >
-          {/* Background pattern */}
-          <div className="absolute inset-0 pointer-events-none overflow-hidden opacity-10">
-            {['🌾', '🌱', '🌿'].map((e, i) => (
-              <span key={i} className="absolute text-6xl" style={{ top: `${15 + i * 28}%`, left: `${5 + i * 32}%`, transform: `rotate(${-15 + i * 15}deg)` }}>{e}</span>
-            ))}
-          </div>
-
-          <div className="relative z-10 flex flex-col items-center text-center gap-6">
-            {/* Icon */}
-            <div
-              className="w-24 h-24 rounded-[2rem] flex items-center justify-center mb-2 group-hover:rotate-6 group-hover:scale-110 transition-all duration-500"
-              style={{
-                background: 'linear-gradient(135deg, #16a34a, #059669)',
-                boxShadow: '0 20px 40px rgba(22,163,74,0.3)',
-              }}
-            >
-              <Sprout className="w-12 h-12 text-white veg-bounce" />
-            </div>
-
-            <div className="space-y-4">
-              <h2 className="text-3xl font-black text-white tracking-tight">I am a Farmer</h2>
-              <p className="text-slate-400 text-lg leading-relaxed max-w-[280px]">
-                List your crops, reach bulk buyers, and get fair prices.
-              </p>
-            </div>
-
-            <div className="flex items-center gap-3 text-green-400 font-bold group-hover:gap-5 transition-all text-lg pt-4">
-              <span>Start Selling</span>
-              <ArrowRight className="w-6 h-6" />
-            </div>
-          </div>
-        </Link>
-
-        {/* Consumer Card */}
+      {/* ── Customer Storefront Hero CTA ─────────────── */}
+      <div className="relative z-10 mt-2 w-full max-w-2xl mx-auto animate-slide-up delay-300">
         <Link
           to="/consumer/login"
-          className="group relative flex flex-col items-center p-12 rounded-[3.5rem] overflow-hidden card-lift transition-all duration-500 hover:scale-[1.03] active:scale-95"
+          className="group relative flex flex-col items-center p-8 sm:p-10 rounded-[2.5rem] overflow-hidden card-lift transition-all duration-500 hover:scale-[1.02] active:scale-[0.99]"
           style={{
-            background: 'linear-gradient(135deg, rgba(59,130,246,0.2) 0%, rgba(79,70,229,0.15) 100%)',
-            border: '2px solid rgba(59,130,246,0.3)',
-            boxShadow: '0 30px 60px rgba(0,0,0,0.6)',
-            backdropFilter: 'blur(30px)',
+            background: 'linear-gradient(135deg, rgba(37,99,235,0.22) 0%, rgba(16,185,129,0.12) 100%)',
+            border: '1.5px solid rgba(59,130,246,0.35)',
+            boxShadow: '0 24px 60px rgba(0,0,0,0.55)',
+            backdropFilter: 'blur(24px)',
           }}
         >
-          {/* Background pattern */}
-          <div className="absolute inset-0 pointer-events-none overflow-hidden opacity-5 text-white">
-            {['🛒', '🥗', '⚡'].map((e, i) => (
-              <span key={i} className="absolute text-8xl" style={{ top: `${20 + i * 25}%`, right: `${10 + i * 30}%`, transform: `rotate(${i * 20}deg)` }}>{e}</span>
-            ))}
-          </div>
-
-          <div className="relative z-10 flex flex-col items-center text-center gap-10">
-            {/* Icon */}
+          <div className="relative z-10 flex flex-col items-center text-center gap-5 w-full">
             <div
-              className="w-28 h-28 rounded-[2.5rem] flex items-center justify-center mb-2 group-hover:-rotate-12 group-hover:scale-110 transition-all duration-500"
+              className="w-20 h-20 rounded-3xl flex items-center justify-center group-hover:-rotate-6 group-hover:scale-110 transition-all duration-500"
               style={{
                 background: 'linear-gradient(135deg, #2563eb, #4f46e5)',
-                boxShadow: '0 25px 50px rgba(37,99,235,0.4)',
+                boxShadow: '0 16px 36px rgba(37,99,235,0.4)',
               }}
             >
-              <ShoppingCart className="w-14 h-14 text-white" />
+              <ShoppingCart className="w-10 h-10 text-white" />
             </div>
 
-            <div className="space-y-6">
-              <h2 className="text-4xl font-black text-white tracking-widest uppercase">Consumer</h2>
-              <p className="text-slate-300 text-xl leading-relaxed max-w-[320px] font-medium">
-                Buy fresh from farms, track price trends, and get fast delivery.
+            <div className="space-y-2">
+              <h2 className="text-3xl sm:text-4xl font-black text-white tracking-tight">Shop Fresh Farm Produce</h2>
+              <p className="text-slate-300 text-base sm:text-lg max-w-lg leading-relaxed">
+                Browse verified local harvests across Andhra Pradesh, inspect 30-day AI price trends, and get fast doorstep delivery.
               </p>
             </div>
 
-            <div className="flex items-center gap-4 text-blue-400 font-black group-hover:gap-6 transition-all text-2xl pt-6 border-t border-white/10 w-full justify-center">
+            <div className="flex flex-wrap justify-center gap-2 text-xs text-slate-300">
+              <span className="px-3 py-1.5 rounded-full bg-white/5 border border-white/10 flex items-center gap-1.5">
+                <Truck className="w-3.5 h-3.5 text-green-400" /> Free Delivery ₹199+
+              </span>
+              <span className="px-3 py-1.5 rounded-full bg-white/5 border border-white/10 flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-blue-400" /> UPI &amp; Cash on Delivery
+              </span>
+              <span className="px-3 py-1.5 rounded-full bg-white/5 border border-white/10 flex items-center gap-1.5">
+                <TrendingUp className="w-3.5 h-3.5 text-yellow-400" /> 30-Day AI Forecasts
+              </span>
+            </div>
+
+            <div className="flex items-center gap-3 text-white font-black bg-blue-600 group-hover:bg-blue-500 px-8 py-3.5 rounded-2xl shadow-lg shadow-blue-600/30 transition-all text-base sm:text-lg mt-2">
               <span>Start Shopping</span>
-              <ArrowRight className="w-8 h-8" />
+              <ArrowRight className="w-5 h-5 group-hover:translate-x-1 transition-transform" />
             </div>
           </div>
         </Link>
+
+        {/* Discrete Farmer Portal Link */}
+        <div className="mt-6 p-4 sm:p-5 rounded-2xl glass border border-green-500/20 flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className="flex items-center gap-3 text-center sm:text-left">
+            <div className="w-10 h-10 rounded-xl bg-green-500/15 border border-green-500/30 flex items-center justify-center shrink-0">
+              <Sprout className="w-5 h-5 text-green-400" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-white">Are you a Farmer in Andhra Pradesh?</h3>
+              <p className="text-xs text-slate-400">List your harvest, get AI fair price guidance, and manage dispatch orders.</p>
+            </div>
+          </div>
+          <Link
+            to="/farmer"
+            className="px-4 py-2 rounded-xl bg-green-600/20 hover:bg-green-600 text-green-300 hover:text-white border border-green-500/30 text-xs font-black flex items-center gap-1.5 shrink-0 transition-all"
+          >
+            <span>Farmer Portal</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
       </div>
 
       {/* Bottom ticker / note */}
