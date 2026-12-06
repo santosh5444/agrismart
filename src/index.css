@@ -24,7 +24,7 @@
     background: linear-gradient(135deg, #0a0f1e 0%, #0d1b2a 35%, #0f2218 70%, #0a0f1e 100%);
     min-height: 100vh;
     color: #e2e8f0;
-    overflow-x: hidden;
+    overflow-x: clip;
     margin: 0;
     padding: 0;
     display: block !important;
@@ -34,13 +34,12 @@
   }
 }
 
-/* Force everything to start at the top and account for Fixed Navbar */
+/* Force main content to fill viewport below sticky navbar */
 main {
-  padding-top: 64px; /* Space for navbar */
   display: flex;
   flex-direction: column;
   width: 100%;
-  min-height: calc(100vh - 64px);
+  flex: 1;
 }
 
 /* ── Galaxy Grid Background ─────────────────────────────── */

@@ -185,6 +185,14 @@ def _compute_order_status(items: list) -> str:
         return "packing"
     return "pending"
 
+RIDER_POOL = [
+    {"name": "Ravi Kumar", "vehicle": "AP-07-AG-4821", "rating": 4.9},
+    {"name": "Suresh Babu", "vehicle": "AP-16-FR-2910", "rating": 4.8},
+    {"name": "Venkatesh N.", "vehicle": "AP-31-DK-7342", "rating": 4.9},
+    {"name": "Kiran Reddy", "vehicle": "AP-05-BL-1194", "rating": 4.7},
+    {"name": "Mahesh P.", "vehicle": "AP-27-GR-6058", "rating": 4.8},
+]
+
 def _sanitize_order_for_consumer(order: dict) -> dict:
     clean_items = []
     for it in order.get("items", []):
@@ -213,6 +221,7 @@ def _sanitize_order_for_consumer(order: dict) -> dict:
         "platform_fee": order.get("platform_fee"),
         "total_amount": order.get("total_amount"),
         "status": order.get("status", "pending"),
+        "tracking": order.get("tracking"),
         "items": clean_items,
     }
 
@@ -326,8 +335,22 @@ def checkout_confirm(req: CheckoutRequest):
         payment_method_label = "UPI (Instant)" if pay_code == "upi" else "Cash on Delivery"
         payment_status = "Paid via UPI" if pay_code == "upi" else "Pay on Delivery"
 
+        first_crop = crop_map.get(str(req.items[0].product_id), {})
+        dest_lat = float(req.consumer_lat) if req.consumer_lat is not None else float(first_crop.get("lat") or 16.3067)
+        dest_lon = float(req.consumer_lon) if req.consumer_lon is not None else float(first_crop.get("lon") or 80.4365)
+        raw_hub_lat = first_crop.get("lat")
+        raw_hub_lon = first_crop.get("lon")
+        hub_lat = float(raw_hub_lat) if raw_hub_lat is not None else dest_lat + 0.022
+        hub_lon = float(raw_hub_lon) if raw_hub_lon is not None else dest_lon - 0.018
+        if abs(hub_lat - dest_lat) < 0.005 and abs(hub_lon - dest_lon) < 0.005:
+            hub_lat = dest_lat + 0.022
+            hub_lon = dest_lon - 0.018
+
+        order_uid = uuid.uuid4().hex[:6].upper()
+        rider = RIDER_POOL[sum(ord(ch) for ch in order_uid) % len(RIDER_POOL)]
+
         order_record = {
-            "id": f"ORD-{uuid.uuid4().hex[:6].upper()}",
+            "id": f"ORD-{order_uid}",
             "created_at": datetime.now(timezone.utc).isoformat(),
             "consumer_id": req.user_id or "guest",
             "consumer_name": req.consumer_name or "Customer",
@@ -341,6 +364,17 @@ def checkout_confirm(req: CheckoutRequest):
             "platform_fee": platform_fee,
             "total_amount": total_amount,
             "status": "pending",
+            "tracking": {
+                "rider_name": rider["name"],
+                "rider_vehicle": rider["vehicle"],
+                "rider_rating": rider["rating"],
+                "hub_lat": round(hub_lat, 5),
+                "hub_lon": round(hub_lon, 5),
+                "dest_lat": round(dest_lat, 5),
+                "dest_lon": round(dest_lon, 5),
+                "dispatched_at": None,
+                "delivered_at": None,
+            },
             "items": order_items,
         }
 
@@ -429,6 +463,11 @@ def update_farmer_order_status(order_id: str, req: OrderStatusUpdateRequest, aut
                         updated_any = True
                 if updated_any:
                     o["status"] = _compute_order_status(o.get("items", []))
+                    tracking = o.setdefault("tracking", {})
+                    if next_status == "dispatched" and not tracking.get("dispatched_at"):
+                        tracking["dispatched_at"] = datetime.now(timezone.utc).isoformat()
+                    elif next_status == "delivered":
+                        tracking["delivered_at"] = datetime.now(timezone.utc).isoformat()
                     target_order = o
                 break
 
@@ -443,7 +482,7 @@ def update_farmer_order_status(order_id: str, req: OrderStatusUpdateRequest, aut
 def get_consumer_orders(user_id: str = "", authorization: Optional[str] = Header(None)):
     if not user_id:
         return {"success": True, "orders": []}
-    if authorization:
+    if authorization and isinstance(authorization, str):
         decoded = decode_token(authorization.replace("Bearer ", "").strip())
         if decoded and decoded.get("role") == "consumer" and str(decoded.get("sub", "")) != str(user_id):
             return {"success": False, "message": "Unauthorized consumer access"}

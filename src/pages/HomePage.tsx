@@ -1,13 +1,14 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import api from '../api';
-import VegetableMap from '../components/VegetableMap';
 import PriceTrendModal from '../components/PriceTrendModal';
 import { getVegTelugu } from '../utils/telugu';
 import {
   Search, MapPin, TrendingDown, TrendingUp, Loader2, Sparkles, IndianRupee,
   Star, ShoppingCart, Trash2, Plus, Minus, Package, Truck, X,
-  CreditCard, Banknote, ClipboardList, CheckCircle2, Clock, PackageCheck
+  CreditCard, Banknote, ClipboardList, CheckCircle2, Clock, PackageCheck, Navigation, Zap
 } from 'lucide-react';
+
+const LiveDeliveryMap = lazy(() => import('../components/LiveDeliveryMap'));
 import { useCartStore } from '../store/useCartStore';
 import { useAuthStore } from '../store/useAuthStore';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -43,6 +44,7 @@ export default function HomePage() {
   
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isOrdersOpen, setIsOrdersOpen] = useState(false);
+  const [trackedOrder, setTrackedOrder] = useState<any>(null);
   const deliveryMethod = 'delivery';
   const PLATFORM_FEE = 5;
   const [paymentMethod, setPaymentMethod] = useState<'upi' | 'cod'>('upi');
@@ -168,7 +170,13 @@ export default function HomePage() {
     try {
       const res = await api.get(`/farmer/consumer-orders?user_id=${encodeURIComponent(currentUserId)}`);
       if (res.data.success) {
-        setConsumerOrders(res.data.orders || []);
+        const fetchedOrders = res.data.orders || [];
+        setConsumerOrders(fetchedOrders);
+        setTrackedOrder((prev: any) => {
+          if (!prev) return null;
+          const updated = fetchedOrders.find((o: any) => o.id === prev.id);
+          return updated || prev;
+        });
       }
     } catch (err) {
       console.error("Failed to fetch orders:", err);
@@ -260,7 +268,11 @@ export default function HomePage() {
           fetchVegetables(searchQuery, searchDistrict),
           fetchConsumerOrders(),
         ]);
-        setIsOrdersOpen(true);
+        if (res.data.order) {
+          setTrackedOrder(res.data.order);
+        } else {
+          setIsOrdersOpen(true);
+        }
       } else { toast.error(res.data.message || "Order failed."); setCheckoutStep('cart'); }
     } catch (e: any) { toast.error("Server error occurred."); }
     setIsProcessing(false);
@@ -314,13 +326,13 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
-    if (!isOrdersOpen) return;
+    if (!isOrdersOpen && !trackedOrder) return;
     fetchConsumerOrders();
     const orderPoll = setInterval(() => {
       if (!document.hidden) fetchConsumerOrders();
-    }, 10000);
+    }, 8000);
     return () => clearInterval(orderPoll);
-  }, [isOrdersOpen]);
+  }, [isOrdersOpen, Boolean(trackedOrder)]);
 
   useEffect(() => {
     latestSearchRef.current = { query: searchQuery, district: searchDistrict };
@@ -599,12 +611,12 @@ export default function HomePage() {
                             const dist = safeDistricts.find(d => d.district === searchDistrict);
                             if (dist && (dist as any).latitude && (dist as any).longitude) {
                               setConsumerLoc({ lat: Number((dist as any).latitude), lon: Number((dist as any).longitude) });
-                              toast.success(`Mocking GPS at ${searchDistrict}`);
+                              toast.success(`Delivery location set to ${searchDistrict}`);
                             }
                           }} 
                           className="flex-1 py-2 rounded-xl text-[10px] font-bold uppercase transition-all bg-green-500/10 border border-green-500/30 text-green-300 hover:bg-green-500/20 flex items-center justify-center gap-1"
                         >
-                          🎯 Mock GPS
+                          📍 District Center
                         </button>
                       )}
                     </div>
@@ -660,66 +672,157 @@ export default function HomePage() {
                   )}
                 </div>
               </div>
-              <div className="mt-5 space-y-3 max-h-[400px] overflow-y-auto pr-1">
-                {safeSearchResults.slice(0, 20).map((res, i) => {
+              {/* Quick Delivery Promise Note */}
+              <div className="mt-4 p-3 rounded-xl bg-green-500/10 border border-green-500/20 text-[11px] text-green-300 flex items-center gap-2">
+                <Zap className="w-4 h-4 text-yellow-400 shrink-0" />
+                <span>Orders include live 🛵 rider tracking on map after checkout.</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Blinkit-Style 3-Column Fresh Produce Store Grid */}
+          <div className="lg:col-span-3 rounded-2xl glass border-green-500/20 shadow-xl p-5 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-5 pb-4 border-b border-white/5">
+              <div>
+                <h2 className="text-xl font-black text-white flex items-center gap-2">
+                  <span>🛒 Fresh Farm Produce</span>
+                  <span className="text-xs px-2.5 py-0.5 rounded-full bg-green-500/15 text-green-400 border border-green-500/25 font-bold">
+                    {safeSearchResults.length} available
+                  </span>
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Freshly harvested in {searchDistrict || 'Andhra Pradesh'} · Direct doorstep delivery
+                </p>
+              </div>
+              <div className="px-3 py-1.5 rounded-xl bg-blue-500/10 border border-blue-500/25 text-xs font-bold text-blue-300 flex items-center gap-1.5">
+                <Truck className="w-3.5 h-3.5 text-blue-400" />
+                <span>Est. Delivery: 25–35 mins</span>
+              </div>
+            </div>
+
+            {loadingSearch && safeSearchResults.length === 0 ? (
+              <div className="py-24 flex flex-col items-center justify-center gap-3">
+                <Loader2 className="w-8 h-8 animate-spin text-green-400" />
+                <p className="text-xs text-slate-400">Loading fresh harvests...</p>
+              </div>
+            ) : safeSearchResults.length === 0 ? (
+              <div className="py-20 text-center space-y-2 opacity-70">
+                <Package className="w-12 h-12 mx-auto text-slate-500" />
+                <p className="font-bold text-white">No produce found for this filter</p>
+                <p className="text-xs text-slate-400">Try clearing your search box or choosing another district.</p>
+              </div>
+            ) : (
+              <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4 max-h-[620px] overflow-y-auto pr-1 custom-scrollbar">
+                {safeSearchResults.slice(0, 30).map((res, i) => {
                   if (!res) return null;
-                  const distance = (consumerLoc && typeof res.lat === 'number' && !isNaN(res.lat) && typeof res.lon === 'number' && !isNaN(res.lon)) 
-                    ? calculateDistance(consumerLoc.lat, consumerLoc.lon, res.lat, res.lon) 
+                  const distance = (consumerLoc && typeof res.lat === 'number' && !isNaN(res.lat) && typeof res.lon === 'number' && !isNaN(res.lon))
+                    ? calculateDistance(consumerLoc.lat, consumerLoc.lon, res.lat, res.lon)
                     : null;
+                  const etaMins = distance !== null ? Math.max(15, Math.min(45, Math.round(15 + distance * 2.5))) : 30;
+                  const inCartItem = items.find(
+                    (it) => String(it.id) === String(res.id) && String(it.farmer_id) === String(res.farmer_id)
+                  );
+                  const outOfStock = typeof res.quantity === 'number' && res.quantity <= 0;
+
                   return (
-                    <div key={res.id || i} className="p-3.5 rounded-xl bg-white/5 border border-white/5 hover:border-green-500/30 transition-all cursor-pointer group">
-                      <div className="flex justify-between items-start mb-2">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xl">{getEmoji(res.vegetable)}</span>
-                          <div>
-                            <h4 className="font-bold text-white text-xs flex items-center gap-1">
-                              <span>{res.vegetable}</span>
-                              {getVegTelugu(res.vegetable) && <span className="text-[10px] text-green-400/90 font-medium">({getVegTelugu(res.vegetable)})</span>}
-                            </h4>
-                            <p className="text-[10px] text-slate-400">
-                              📍 {res.district} {distance !== null ? `(${distance} km)` : ''}
-                            </p>
+                    <div key={res.id || i} className="p-4 rounded-2xl bg-white/5 border border-white/10 hover:border-green-500/35 transition-all flex flex-col justify-between gap-3">
+                      <div>
+                        <div className="flex justify-between items-start gap-2 mb-3">
+                          <div className="flex items-center gap-3">
+                            <div className="w-12 h-12 rounded-2xl bg-green-500/10 border border-green-500/20 flex items-center justify-center text-2xl shrink-0">
+                              {getEmoji(res.vegetable)}
+                            </div>
+                            <div>
+                              <h4 className="font-black text-white text-sm leading-tight">
+                                {res.vegetable}
+                              </h4>
+                              {getVegTelugu(res.vegetable) && (
+                                <span className="text-xs text-green-400 font-semibold block">
+                                  {getVegTelugu(res.vegetable)}
+                                </span>
+                              )}
+                              <p className="text-[10px] text-slate-400 mt-0.5 flex items-center gap-1">
+                                <span>📍 {res.district}</span>
+                                <span>·</span>
+                                <span className="text-blue-300 font-semibold">⚡ {etaMins} mins</span>
+                              </p>
+                            </div>
                           </div>
-                        </div>
-                        <div className="flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={(e) => { e.stopPropagation(); setTrendModal({ open: true, vegetable: res.vegetable, district: res.district }); }}
-                            className="p-1 rounded-md bg-blue-500/10 hover:bg-blue-500/20 text-blue-400 text-[10px] font-bold flex items-center gap-1 transition-all"
+                            onClick={() => setTrendModal({ open: true, vegetable: res.vegetable, district: res.district })}
+                            className="p-1.5 rounded-lg bg-blue-500/10 hover:bg-blue-500/20 text-blue-400 border border-blue-500/20 transition-all shrink-0"
                             title="View 30-Day AI Price Forecast"
                           >
-                            <TrendingUp className="w-3 h-3" />
+                            <TrendingUp className="w-3.5 h-3.5" />
                           </button>
-                          <span className="text-[8px] font-bold uppercase px-1.5 py-0.5 rounded bg-green-500/10 text-green-400 border border-green-500/20">Farmer</span>
+                        </div>
+
+                        <div className="flex items-center justify-between text-xs py-2 px-3 rounded-xl bg-slate-900/60 border border-white/5">
+                          <span className="text-[11px] text-slate-400">
+                            {typeof res.quantity === 'number' ? `${res.quantity} kg in stock` : 'Verified Farm'}
+                          </span>
+                          <span className="text-base font-black text-white">
+                            ₹{res.avg_price}<span className="text-[10px] font-normal text-slate-400 ml-0.5">/kg</span>
+                          </span>
                         </div>
                       </div>
-                      <div className="flex justify-between items-center text-[11px] mb-3">
-                        <span className="text-slate-400">
-                          {typeof res.quantity === 'number' ? `Stock: ${res.quantity} kg` : 'Price'}
-                        </span>
-                        <span className="font-black text-white">₹{res.avg_price}<span className="text-[9px] font-normal text-slate-500 ml-0.5">/kg</span></span>
-                      </div>
-                      <button 
-                        disabled={typeof res.quantity === 'number' && res.quantity <= 0}
-                        onClick={() => { 
-                          if(!res.id || !res.farmer_id) { toast.error("Invalid listing data"); return; } 
-                          if(typeof res.quantity === 'number' && res.quantity <= 0) { toast.error("Out of stock"); return; }
-                          addItem({ id: res.id, vegetable: res.vegetable, district: res.district, quantity: 1, price: res.avg_price, farmer_name: res.farmer_name || 'Farmer', farmer_id: res.farmer_id, mobile: 'Protected', lat: res.lat, lon: res.lon }); 
-                          toast.success("Added to cart!"); 
-                        }} 
-                        className="w-full py-2 rounded-xl bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-40 transition-all text-[11px] font-black uppercase flex items-center justify-center gap-1.5 shadow-md shadow-blue-600/20"
-                      >
-                        <Plus className="w-3.5 h-3.5" /> {typeof res.quantity === 'number' && res.quantity <= 0 ? 'Out of Stock' : 'Add to Cart'}
-                      </button>
+
+                      {inCartItem ? (
+                        <div className="flex items-center justify-between bg-green-600 rounded-xl p-1 text-white font-black shadow-md shadow-green-600/20">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (inCartItem.quantity <= 1) {
+                                removeItem(inCartItem.id, inCartItem.vegetable, inCartItem.farmer_id);
+                              } else {
+                                updateQuantity(inCartItem.id, inCartItem.vegetable, inCartItem.quantity - 1, inCartItem.farmer_id);
+                              }
+                            }}
+                            className="px-3 py-1.5 hover:bg-green-700 rounded-lg transition-colors"
+                          >
+                            <Minus className="w-3.5 h-3.5" />
+                          </button>
+                          <span className="text-xs">{inCartItem.quantity} kg in cart</span>
+                          <button
+                            type="button"
+                            onClick={() => updateQuantity(inCartItem.id, inCartItem.vegetable, inCartItem.quantity + 1, inCartItem.farmer_id)}
+                            className="px-3 py-1.5 hover:bg-green-700 rounded-lg transition-colors"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={outOfStock}
+                          onClick={() => {
+                            if (!res.id || !res.farmer_id) { toast.error("Invalid listing data"); return; }
+                            if (outOfStock) { toast.error("Out of stock"); return; }
+                            addItem({
+                              id: res.id,
+                              vegetable: res.vegetable,
+                              district: res.district,
+                              quantity: 1,
+                              price: res.avg_price,
+                              farmer_name: res.farmer_name || 'Verified Farmer',
+                              farmer_id: res.farmer_id,
+                              mobile: 'Protected',
+                              lat: res.lat,
+                              lon: res.lon
+                            });
+                            toast.success(`Added ${res.vegetable} to cart!`);
+                          }}
+                          className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white disabled:opacity-40 transition-all text-xs font-black uppercase flex items-center justify-center gap-1.5 shadow-md shadow-blue-600/20"
+                        >
+                          <Plus className="w-3.5 h-3.5" /> {outOfStock ? 'Out of Stock' : 'Add to Cart'}
+                        </button>
+                      )}
                     </div>
                   );
                 })}
               </div>
-            </div>
-          </div>
-          <div className="lg:col-span-3 min-h-[500px] rounded-2xl overflow-hidden glass border-green-500/20 shadow-xl relative">
-            <div className="absolute top-4 left-4 z-10 bg-slate-900/80 px-3 py-1.5 rounded-lg border border-green-500/30 text-xs font-bold text-white flex items-center gap-2 shadow-lg"><div className="w-2 h-2 bg-green-400 rounded-full animate-pulse" /> Live Market Map</div>
-            <VegetableMap locations={safeSearchResults as any[]} consumerLoc={consumerLoc} />
+            )}
           </div>
         </div>
 
@@ -821,7 +924,7 @@ export default function HomePage() {
                           ))}
                         </div>
 
-                        <div className="border-t border-white/5 pt-2 text-[10px] text-slate-400 space-y-1">
+                        <div className="border-t border-white/5 pt-2 text-[10px] text-slate-400 space-y-2">
                           <div className="flex justify-between">
                             <span>Deliver to: <b className="text-slate-200">{ord.delivery_address}</b></span>
                           </div>
@@ -829,6 +932,13 @@ export default function HomePage() {
                             <span className="px-2 py-0.5 rounded bg-white/5 text-slate-300 font-semibold">{ord.payment_method} · {ord.payment_status}</span>
                             <span className="text-sm font-black text-green-400">₹{ord.total_amount}</span>
                           </div>
+                          <button
+                            type="button"
+                            onClick={() => { setIsOrdersOpen(false); setTrackedOrder(ord); }}
+                            className="w-full mt-1 py-2 rounded-xl bg-blue-600/20 hover:bg-blue-600 text-blue-300 hover:text-white border border-blue-500/30 text-xs font-black flex items-center justify-center gap-1.5 transition-all"
+                          >
+                            <Navigation className="w-3.5 h-3.5" /> Track Live Rider on Map
+                          </button>
                         </div>
                       </div>
                     );
@@ -839,6 +949,14 @@ export default function HomePage() {
           </>
         )}
       </AnimatePresence>
+
+      <Suspense fallback={null}>
+        <LiveDeliveryMap
+          order={trackedOrder}
+          isOpen={!!trackedOrder}
+          onClose={() => setTrackedOrder(null)}
+        />
+      </Suspense>
 
       <PriceTrendModal
         isOpen={trendModal.open}

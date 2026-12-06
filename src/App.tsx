@@ -58,7 +58,7 @@ function App() {
 
   return (
     <div className="min-h-screen relative z-10 flex flex-col">
-      <header className="fixed top-0 left-0 right-0 z-[1000]">
+      <header className="sticky top-0 z-[1000] w-full">
         <Navbar />
       </header>
       <main className="flex-1">
