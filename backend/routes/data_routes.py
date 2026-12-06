@@ -73,7 +73,28 @@ _VOICE_DIST_ALIASES = {
     "Nellore": ["nellore", "నెల్లూరు", "नेल्लोर"],
 }
 
-def _match_voice_entity(raw_lower: str, en_lower: str, alias_map: dict):
+_VOICE_NUM_WORDS = {
+    "ten": 10, "పది": 10, "दस": 10,
+    "twenty": 20, "ఇరవై": 20, "బీస్": 20, "बीस": 20,
+    "twenty five": 25, "పాతిక": 25, "పచ్చీస్": 25, "पच्चीस": 25,
+    "thirty": 30, "ముప్పై": 30, "తీస్": 30, "तीस": 30,
+    "forty": 40, "నలభై": 40, "చాలీస్": 40, "चालीस": 40,
+    "fifty": 50, "యాభై": 50, "పచాస్": 50, "पचास": 50,
+    "hundred": 100, "వంద": 100, "నూరు": 100, "సౌ": 100, "सौ": 100,
+    "two hundred": 200, "రెండు వందలు": 200, "दो सौ": 200,
+}
+
+def _extract_voice_qty(raw_lower: str, en_lower: str) -> Optional[float]:
+    m = re.search(r"(\d+(?:\.\d+)?)\s*(?:kg|kilo|kgs|kilograms|కేజీ|కేజీల|కిలో|కిలోల|किलो)?", raw_lower)
+    if m:
+        return float(m.group(1))
+    m_en = re.search(r"(\d+(?:\.\d+)?)\s*(?:kg|kilo|kgs|kilograms)?", en_lower)
+    if m_en:
+        return float(m_en.group(1))
+    for word, val in sorted(_VOICE_NUM_WORDS.items(), key=lambda x: -len(x[0])):
+        if word in raw_lower or word in en_lower:
+            return float(val)
+    return None
     for canonical, aliases in alias_map.items():
         for a in aliases:
             if a in raw_lower or a in en_lower:
@@ -107,8 +128,7 @@ def parse_voice_command(text: str, context_district: str, speech_lang: str = "en
 
     matched_veg = _match_voice_entity(raw_lower, en_text, _VOICE_VEG_ALIASES)
     matched_dist = _match_voice_entity(raw_lower, en_text, _VOICE_DIST_ALIASES) or context_district or "Guntur"
-    qty_match = re.search(r"(\d+(?:\.\d+)?)\s*(?:kg|kilo|kgs|kilograms|కేజీ|కేజీల|కిలో|కిలోల|किलो)?", raw_lower)
-    qty_val = float(qty_match.group(1)) if qty_match else None
+    qty_val = _extract_voice_qty(raw_lower, en_text)
 
     is_price_query = any(w in raw_lower or w in en_text for w in ["price", "cost", "rate", "how much", "ధర", "రేటు", "ఎంత", "दाम", "भाव", "कितना", "predict", "future", "forecast"])
     is_nav_query = any(w in en_text for w in ["go to", "open", "visit", "navigate", "dashboard", "settings", "market"])

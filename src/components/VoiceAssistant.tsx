@@ -33,6 +33,7 @@ export default function VoiceAssistant({ onCommand, contextDistrict, lang, onLan
   const [step, setStep] = useState<'idle' | 'listening' | 'processing' | 'partial' | 'confirming'>('idle');
   const [extractedData, setExtractedData] = useState<any>(null);
   const [missingField, setMissingField] = useState<'vegetable' | 'quantity' | null>(null);
+  const [confirmMicListening, setConfirmMicListening] = useState(false);
 
   const recognitionRef = useRef<any>(null);
   const transcriptRef = useRef('');
@@ -40,11 +41,13 @@ export default function VoiceAssistant({ onCommand, contextDistrict, lang, onLan
   const extractedRef = useRef(extractedData);
   const missingRef = useRef(missingField);
   const langRef = useRef(selectedLang);
+  const confirmMicRef = useRef(false);
 
   stepRef.current = step;
   extractedRef.current = extractedData;
   missingRef.current = missingField;
   langRef.current = selectedLang;
+  confirmMicRef.current = confirmMicListening;
 
   useEffect(() => {
     if (lang) {
@@ -53,7 +56,7 @@ export default function VoiceAssistant({ onCommand, contextDistrict, lang, onLan
     }
   }, [lang]);
 
-  const isListening = step === 'listening';
+  const isListening = step === 'listening' || confirmMicListening;
 
   useEffect(() => {
     const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
@@ -85,14 +88,17 @@ export default function VoiceAssistant({ onCommand, contextDistrict, lang, onLan
     };
 
     recognition.onerror = () => {
-      setStep('idle');
+      setConfirmMicListening(false);
+      if (stepRef.current !== 'confirming') setStep('idle');
     };
 
     recognition.onend = () => {
+      const wasConfirmListening = confirmMicRef.current;
+      setConfirmMicListening(false);
       const val = transcriptRef.current;
       if (val) {
-        processTranscript(val);
-      } else if (stepRef.current === 'listening') {
+        processTranscript(val, wasConfirmListening);
+      } else if (stepRef.current === 'listening' && !wasConfirmListening) {
         setStep('idle');
       }
     };
@@ -100,19 +106,19 @@ export default function VoiceAssistant({ onCommand, contextDistrict, lang, onLan
     recognitionRef.current = recognition;
   }, [selectedLang.code]);
 
-  const speak = (text: string) => {
+  const speak = (text: string, onEnd?: () => void) => {
     setStatusNote(text);
-    speakText(text, langRef.current.code);
+    speakText(text, langRef.current.code, onEnd);
   };
 
   const askAndListen = (prompt: string, field: 'vegetable' | 'quantity') => {
     setMissingField(field);
     setStep('partial');
-    speak(prompt);
-    setTimeout(() => {
+    speak(prompt, () => {
+      if (stepRef.current !== 'partial') return;
       setStep('listening');
       try { recognitionRef.current?.start(); } catch {}
-    }, 2400);
+    });
   };
 
   const finalizeCropForConfirmation = async (data: any) => {
@@ -140,25 +146,34 @@ export default function VoiceAssistant({ onCommand, contextDistrict, lang, onLan
     setMissingField(null);
     setStep('confirming');
 
+    const startConfirmMic = () => {
+      if (stepRef.current !== 'confirming') return;
+      setConfirmMicListening(true);
+      try { recognitionRef.current?.start(); } catch { setConfirmMicListening(false); }
+    };
+
     const localVeg = getVegLocalName(readyData.vegetable, langRef.current.code);
     const rateTxt = equalRate > 0 ? `${equalRate}` : '';
     if (langRef.current.code === 'te-IN') {
       speak(
         rateTxt
           ? `${readyData.quantity} కేజీల ${localVeg}, నేటి సమాన ధర కిలో ${rateTxt} రూపాయలు. లిస్ట్ చేయడానికి అవును చెప్పండి లేదా ఆకుపచ్చ బటన్ నొక్కండి.`
-          : `${readyData.quantity} కేజీల ${localVeg} సిద్ధం చేశాను. అవును చెప్పండి లేదా ఆకుపచ్చ బటన్ నొక్కండి.`
+          : `${readyData.quantity} కేజీల ${localVeg} సిద్ధం చేశాను. అవును చెప్పండి లేదా ఆకుపచ్చ బటన్ నొక్కండి.`,
+        startConfirmMic
       );
     } else if (langRef.current.code === 'hi-IN') {
       speak(
         rateTxt
           ? `${readyData.quantity} किलो ${localVeg}, आज का समान रेट ${rateTxt} रुपये प्रति किलो। लिस्ट करने के लिए हाँ बोलें या हरा बटन दबाएं।`
-          : `${readyData.quantity} किलो ${localVeg} तैयार है। हाँ बोलें या हरा बटन दबाएं।`
+          : `${readyData.quantity} किलो ${localVeg} तैयार है। हाँ बोलें या हरा बटन दबाएं।`,
+        startConfirmMic
       );
     } else {
       speak(
         rateTxt
           ? `${readyData.quantity} kg ${readyData.vegetable} at today's Equal Pay Rate ${rateTxt} rupees per kg. Say Yes or tap Confirm.`
-          : `${readyData.quantity} kg ${readyData.vegetable} ready. Say Yes or tap Confirm.`
+          : `${readyData.quantity} kg ${readyData.vegetable} ready. Say Yes or tap Confirm.`,
+        startConfirmMic
       );
     }
   };
@@ -195,11 +210,11 @@ export default function VoiceAssistant({ onCommand, contextDistrict, lang, onLan
     await finalizeCropForConfirmation(data);
   };
 
-  const processTranscript = async (text: string) => {
+  const processTranscript = async (text: string, fromConfirmMic = false) => {
     const lowerText = text.toLowerCase().trim();
     const curStep = stepRef.current;
 
-    if (curStep === 'confirming') {
+    if (curStep === 'confirming' || fromConfirmMic) {
       const isYes = YES_KEYWORDS.some(k => lowerText.includes(k));
       if (isYes && extractedRef.current) {
         onCommand({ intent: 'add_crop_confirm', data: extractedRef.current });
@@ -237,7 +252,19 @@ export default function VoiceAssistant({ onCommand, contextDistrict, lang, onLan
     if (curStep === 'partial' && missingRef.current && extractedRef.current) {
       const updated = { ...extractedRef.current };
       if (missingRef.current === 'quantity') {
-        const numVal = parseFloat(text.replace(/[^0-9.]/g, ''));
+        let numVal = parseFloat(text.replace(/[^0-9.]/g, ''));
+        if (isNaN(numVal) || numVal <= 0) {
+          try {
+            const res = await api.post('/voice-command', {
+              text,
+              context_district: contextDistrict || 'Guntur',
+              speech_lang: langRef.current.code,
+            });
+            numVal = Number(res.data?.data?.quantity || 0);
+          } catch {
+            numVal = 0;
+          }
+        }
         updated.quantity = isNaN(numVal) ? 0 : numVal;
         await validateAndProgress(updated);
         return;

@@ -81,16 +81,30 @@ export const getVegEmoji = (name: string): string => {
   return key ? VEG_EMOJIS[key] : '🥬';
 };
 
-export const speakText = (text: string, lang: AppLang = 'en-IN') => {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window) || !text) return;
+export const speakText = (text: string, lang: AppLang = 'en-IN', onEnd?: () => void) => {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window) || !text) {
+    onEnd?.();
+    return;
+  }
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    onEnd?.();
+  };
   try {
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = lang;
     utterance.rate = 0.95;
+    if (onEnd) {
+      utterance.onend = finish;
+      utterance.onerror = finish;
+      setTimeout(finish, 6000);
+    }
     window.speechSynthesis.speak(utterance);
   } catch {
-    // Graceful no-op on browsers without TTS voices
+    finish();
   }
 };
 
