@@ -16,10 +16,12 @@ const api = axios.create({
 // Add a request interceptor to inject the JWT token if available
 api.interceptors.request.use(
   (config) => {
+    const isFarmerRoute = typeof window !== 'undefined' && (window.location.hash.includes('/farmer') || window.location.pathname.includes('/farmer'));
     const token =
       sessionStorage.getItem('token') ||
-      localStorage.getItem('persist_farmer_token') ||
-      localStorage.getItem('persist_consumer_token') ||
+      (isFarmerRoute
+        ? localStorage.getItem('persist_farmer_token') || localStorage.getItem('persist_consumer_token')
+        : localStorage.getItem('persist_consumer_token') || localStorage.getItem('persist_farmer_token')) ||
       localStorage.getItem('token');
     if (token && config.headers) {
       config.headers.Authorization = `Bearer ${token}`;

@@ -47,18 +47,18 @@ export default function ConsumerLogin() {
       const res = await api.post(endpoint, payload);
 
       if (res.data.success) {
-        if (!isLogin) {
+        if (!isLogin && !res.data.token) {
           setIsLogin(true);
           setError('Account created successfully! Please sign in.');
           setFormData(prev => ({ ...prev, password: '' }));
         } else {
           login({
-            userId: res.data.consumer_id,
-            name: res.data.name || 'Consumer',
+            userId: res.data.consumer_id || res.data.id,
+            name: res.data.name || formData.name || 'Consumer',
             role: 'consumer',
             token: res.data.token,
-            mobile: res.data.mobile || '',
-            location: res.data.location || ''
+            mobile: res.data.mobile || formData.mobile || '',
+            location: res.data.location || formData.location || ''
           });
           navigate('/home');
         }

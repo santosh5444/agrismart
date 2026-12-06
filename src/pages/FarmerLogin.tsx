@@ -47,17 +47,17 @@ export default function FarmerLogin() {
       const res = await api.post(endpoint, payload);
 
       if (res.data.success) {
-        if (!isLogin) {
+        if (!isLogin && !res.data.token) {
           setIsLogin(true);
           setError('Profile created! Please sign in now.');
           setFormData(prev => ({ ...prev, password: '' }));
         } else {
           login({
-            userId: res.data.farmer_id,
-            name: res.data.name || 'Farmer',
+            userId: res.data.farmer_id || res.data.id,
+            name: res.data.name || formData.name || 'Farmer',
             role: 'farmer',
             token: res.data.token,
-            mobile: res.data.mobile || ''
+            mobile: res.data.mobile || formData.mobile || ''
           });
           navigate('/farmer/details');
         }

@@ -32,7 +32,7 @@ def api_farmer_signup(req: FarmerSignupRequest):
         result = farmer_signup(req.name, req.email, req.password, req.mobile)
         if "error" in result:
             return {"success": False, "message": result["error"]}
-        return {"success": True, "user": result}
+        return {"success": True, "user": result, **result}
     except Exception as e:
         print(f"[Auth] Farmer signup error: {e}")
         return {"success": False, "message": f"Registration failed: {str(e)}"}
@@ -57,7 +57,7 @@ def api_consumer_signup(req: ConsumerSignupRequest):
         result = consumer_signup(req.name, req.email, req.password, req.mobile, req.location)
         if "error" in result:
             return {"success": False, "message": result["error"]}
-        return {"success": True, "user": result}
+        return {"success": True, "user": result, **result}
     except Exception as e:
         print(f"[Auth] Consumer signup error: {e}")
         return {"success": False, "message": f"Registration failed: {str(e)}"}
