@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState, useMemo, useRef } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -30,6 +30,7 @@ interface LiveDeliveryMapProps {
   } | null;
   isOpen: boolean;
   onClose: () => void;
+  onOrderDelivered?: (orderId: string) => void;
 }
 
 const createCustomMarker = (html: string, size: [number, number], anchor: [number, number]) => {
@@ -78,24 +79,37 @@ function FitRouteBounds({ hub, dest }: { hub: [number, number]; dest: [number, n
   return null;
 }
 
-export default function LiveDeliveryMap({ order, isOpen, onClose }: LiveDeliveryMapProps) {
+export default function LiveDeliveryMap({ order, isOpen, onClose, onOrderDelivered }: LiveDeliveryMapProps) {
   const [simProgress, setSimProgress] = useState<number | null>(null);
   const [nowTick, setNowTick] = useState(Date.now());
+  const deliveredNotifiedRef = useRef(false);
 
   useEffect(() => {
-    if (!isOpen) {
-      setSimProgress(null);
-      return;
-    }
+    deliveredNotifiedRef.current = false;
+    setSimProgress(null);
+  }, [order?.id, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
     const timer = setInterval(() => {
       setNowTick(Date.now());
       setSimProgress((prev) => {
-        if (prev === null) return null;
-        return Math.min(1, +(prev + 0.04).toFixed(3));
+        if (prev === null || prev >= 1) return prev;
+        return Math.min(1, +(prev + 0.08).toFixed(3));
       });
-    }, 1000);
+    }, 750);
     return () => clearInterval(timer);
   }, [isOpen, order?.id]);
+
+  useEffect(() => {
+    if (!isOpen || !order) return;
+    if (simProgress !== null && simProgress >= 1 && !deliveredNotifiedRef.current) {
+      deliveredNotifiedRef.current = true;
+      if (String(order.status || '').toLowerCase() !== 'delivered') {
+        onOrderDelivered?.(order.id);
+      }
+    }
+  }, [simProgress, isOpen, order?.id, order?.status, onOrderDelivered]);
 
   const tracking = order?.tracking || {};
   const hubLat = typeof tracking.hub_lat === 'number' ? tracking.hub_lat : 16.3287;
@@ -127,12 +141,17 @@ export default function LiveDeliveryMap({ order, isOpen, onClose }: LiveDelivery
   const remainingKm = calculateDistance(riderLat, riderLon, destLat, destLon) ?? 0;
   const etaMins = progress >= 0.99 ? 0 : Math.max(1, Math.ceil(remainingKm * 4 + 2));
 
+  const serverStatus = String(order.status || 'pending').toLowerCase();
   const effectiveStatus =
-    simProgress !== null
+    serverStatus === 'delivered'
+      ? 'delivered'
+      : simProgress !== null
       ? simProgress >= 1
         ? 'delivered'
+        : simProgress < 0.2
+        ? 'packing'
         : 'dispatched'
-      : String(order.status || 'pending').toLowerCase();
+      : serverStatus;
 
   const homeIcon = createCustomMarker(homeMarkerHtml, [36, 36], [18, 18]);
   const hubIcon = createCustomMarker(hubMarkerHtml, [34, 34], [17, 17]);

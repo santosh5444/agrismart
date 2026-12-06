@@ -600,3 +600,42 @@ def get_consumer_orders(user_id: str = "", authorization: Optional[str] = Header
     my_orders = [_sanitize_order_for_consumer(o) for o in orders if str(o.get("consumer_id", "")) == str(user_id)]
     my_orders.sort(key=lambda o: str(o.get("created_at") or ""), reverse=True)
     return {"success": True, "orders": my_orders}
+
+class ConsumerOrderCompleteRequest(BaseModel):
+    user_id: Optional[str] = ""
+
+@router.put("/consumer-orders/{order_id}/complete")
+def complete_consumer_order(order_id: str, req: ConsumerOrderCompleteRequest, authorization: Optional[str] = Header(None)):
+    req_uid = str(req.user_id or "").strip()
+    if authorization and isinstance(authorization, str):
+        decoded = decode_token(authorization.replace("Bearer ", "").strip())
+        if decoded and decoded.get("role") == "consumer" and decoded.get("sub"):
+            if req_uid and req_uid != str(decoded.get("sub")):
+                return {"success": False, "message": "Unauthorized consumer order update"}
+            req_uid = str(decoded.get("sub"))
+
+    with _db_lock:
+        orders = _load_orders()
+        target = None
+        now_iso = datetime.now(timezone.utc).isoformat()
+        for o in orders:
+            if o.get("id") == order_id:
+                owner_id = str(o.get("consumer_id", ""))
+                if owner_id and owner_id != "guest" and req_uid and owner_id != req_uid:
+                    return {"success": False, "message": "Unauthorized consumer order update"}
+                for it in o.get("items", []):
+                    it["item_status"] = "delivered"
+                o["status"] = "delivered"
+                if o.get("payment_status") == "Pay on Delivery":
+                    o["payment_status"] = "Paid on Delivery"
+                tracking = o.setdefault("tracking", {})
+                if not tracking.get("dispatched_at"):
+                    tracking["dispatched_at"] = now_iso
+                tracking["delivered_at"] = now_iso
+                target = o
+                break
+
+        if not target:
+            return {"success": False, "message": "Order not found"}
+        _save_orders(orders)
+        return {"success": True, "order": _sanitize_order_for_consumer(target)}

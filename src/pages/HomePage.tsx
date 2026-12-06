@@ -196,6 +196,23 @@ export default function HomePage() {
     }
   };
 
+  const handleCompleteOrder = async (orderId: string) => {
+    setTrackedOrder((prev: any) => (prev && prev.id === orderId ? { ...prev, status: 'delivered' } : prev));
+    setConsumerOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, status: 'delivered' } : o)));
+    try {
+      const res = await api.put(`/farmer/consumer-orders/${encodeURIComponent(orderId)}/complete`, {
+        user_id: currentUserId || 'guest',
+      });
+      if (res.data.success && res.data.order) {
+        setTrackedOrder((prev: any) => (prev && prev.id === orderId ? res.data.order : prev));
+        setConsumerOrders((prev) => prev.map((o) => (o.id === orderId ? res.data.order : o)));
+        toast.success(`Order ${orderId} delivered!`);
+      }
+    } catch (err) {
+      console.error('Failed to mark order delivered:', err);
+    }
+  };
+
   const buildCheckoutPayload = () => ({
     user_id: currentUserId || 'guest',
     consumer_name: currentUserName || 'Customer',
@@ -991,6 +1008,7 @@ export default function HomePage() {
           order={trackedOrder}
           isOpen={!!trackedOrder}
           onClose={() => setTrackedOrder(null)}
+          onOrderDelivered={handleCompleteOrder}
         />
       </Suspense>
 
