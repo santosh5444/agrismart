@@ -11,6 +11,21 @@ _cache_lock = threading.Lock()
 _mem_cache: dict[str, Any] = {}
 conn = None
 
+def _build_conn_candidates(raw_url: str) -> list[str]:
+    if not raw_url:
+        return []
+    url = raw_url.strip()
+    if "sslmode=" in url:
+        return [url]
+    # Extract host from postgres://user:pass@host[:port]/db
+    host_part = url.split("@")[-1].split("/")[0].split(":")[0]
+    sep = "&" if "?" in url else "?"
+    is_internal = ("." not in host_part) or (host_part in ("localhost", "127.0.0.1"))
+    if is_internal:
+        # Render internal hostnames (e.g. dpg-xxx-a) often reject forced sslmode=require
+        return [f"{url}{sep}sslmode=prefer", url, f"{url}{sep}sslmode=require"]
+    return [f"{url}{sep}sslmode=require", f"{url}{sep}sslmode=prefer", url]
+
 def get_connection(force_reconnect: bool = False):
     global conn
     if not DATABASE_URL:
@@ -18,33 +33,35 @@ def get_connection(force_reconnect: bool = False):
     if not force_reconnect and conn is not None and not conn.closed:
         return conn
 
-    try:
-        if conn is not None:
-            try:
-                conn.close()
-            except Exception:
-                pass
-        import psycopg2
-        conn_str = DATABASE_URL
-        if "sslmode" not in DATABASE_URL:
-            conn_str = DATABASE_URL + ("&" if "?" in DATABASE_URL else "?") + "sslmode=require"
-            
-        conn = psycopg2.connect(conn_str, connect_timeout=5)
-        conn.autocommit = True
-        
-        with conn.cursor() as cur:
-            cur.execute("""
-                CREATE TABLE IF NOT EXISTS json_store (
-                    key VARCHAR(50) PRIMARY KEY,
-                    value TEXT NOT NULL
-                )
-            """)
-        print("[DB Helper] Connected/Reconnected to PostgreSQL. Table json_store ready.")
-        return conn
-    except Exception as e:
-        print(f"[DB Helper] PostgreSQL connection failed: {e}. Falling back to file storage.")
+    import psycopg2
+    if conn is not None:
+        try:
+            conn.close()
+        except Exception:
+            pass
         conn = None
-        return None
+
+    last_err = None
+    for conn_str in _build_conn_candidates(DATABASE_URL):
+        try:
+            candidate = psycopg2.connect(conn_str, connect_timeout=5)
+            candidate.autocommit = True
+            with candidate.cursor() as cur:
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS json_store (
+                        key VARCHAR(50) PRIMARY KEY,
+                        value TEXT NOT NULL
+                    )
+                """)
+            conn = candidate
+            print("[DB Helper] Connected/Reconnected to PostgreSQL. Table json_store ready.")
+            return conn
+        except Exception as e:
+            last_err = e
+
+    print(f"[DB Helper] PostgreSQL connection failed: {last_err}. Falling back to file storage.")
+    conn = None
+    return None
 
 # Attempt initial connection
 get_connection()
