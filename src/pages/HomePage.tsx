@@ -171,6 +171,7 @@ export default function HomePage() {
   const { userId: currentUserId, name: currentUserName, mobile: currentUserMobile } = useAuthStore();
   const latestSearchRef = useRef({ query: '', district: '' });
   const latestRequestIdRef = useRef(0);
+  const isFirstSearchRef = useRef(true);
 
   const userLocation = locationMode === 'manual' ? manualDistrict : (localStorage.getItem('consumer_location') || 'Guntur');
   const defaultAddress = resolvedAddress || [manualStreet, manualCity, userLocation, manualPincode].filter(Boolean).join(', ');
@@ -328,30 +329,28 @@ export default function HomePage() {
       params.set('lon', String(consumerLoc.lon));
     }
     const res = await api.get(params.toString() ? `/vegetables?${params.toString()}` : '/vegetables');
-    if (requestId === latestRequestIdRef.current && res.data.success) { setSearchResults(res.data.results); }
+    if (requestId === latestRequestIdRef.current && res.data.success) {
+      const next = res.data.results || [];
+      setSearchResults((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+    }
   };
 
   useEffect(() => {
-    const fetchRecommendations = async () => {
-      try {
-        const res = await api.get(`/recommendations?district=${userLocation}`);
-        if (res.data.success) setRecommendations(res.data.recommendations);
-      } catch (err) { console.error(err); } finally { setLoadingRecs(false); }
-    };
     const fetchInitialData = async () => {
       try {
-        const initialDistrict = localStorage.getItem('consumer_location') || 'Guntur';
-        const [res, distRes] = await Promise.all([
-          api.get(`/vegetables?district=${initialDistrict}`),
-          api.get('/districts')
+        const [recRes, distRes, vegRes] = await Promise.all([
+          api.get(`/recommendations?district=${userLocation}`),
+          api.get('/districts'),
+          api.get('/vegetables-list'),
         ]);
-        if (res.data.success) setSearchResults(res.data.results);
+        if (recRes.data.success) setRecommendations(recRes.data.recommendations);
         if (distRes.data.success) setDistricts(distRes.data.districts);
-        const vegRes = await api.get('/vegetables-list');
         if (vegRes.data.success) setVegetables(vegRes.data.vegetables);
       } catch (err) { console.error(err); }
+      finally { setLoadingRecs(false); }
     };
-    fetchRecommendations(); fetchInitialData(); fetchConsumerOrders();
+    fetchInitialData();
+    fetchConsumerOrders();
   }, []);
 
   useEffect(() => {
@@ -359,22 +358,25 @@ export default function HomePage() {
     fetchConsumerOrders();
     const orderPoll = setInterval(() => {
       if (!document.hidden) fetchConsumerOrders();
-    }, 8000);
+    }, 10000);
     return () => clearInterval(orderPoll);
   }, [isOrdersOpen, Boolean(trackedOrder)]);
 
   useEffect(() => {
     latestSearchRef.current = { query: searchQuery, district: searchDistrict };
+    const delayMs = isFirstSearchRef.current ? 0 : 250;
+    isFirstSearchRef.current = false;
+
     const delayDebounceFn = setTimeout(async () => {
       setLoadingSearch(true);
       try { await fetchVegetables(searchQuery, searchDistrict); } catch {}
       finally { setLoadingSearch(false); }
-    }, 500);
+    }, delayMs);
 
     const pollInterval = setInterval(async () => {
       if (document.hidden) return;
       try { const { query, district } = latestSearchRef.current; await fetchVegetables(query, district); } catch {}
-    }, 5000);
+    }, 30000);
 
     return () => { clearTimeout(delayDebounceFn); clearInterval(pollInterval); };
   }, [searchQuery, searchDistrict, consumerLoc]);

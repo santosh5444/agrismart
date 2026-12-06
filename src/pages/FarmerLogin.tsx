@@ -14,6 +14,10 @@ export default function FarmerLogin() {
   const { role, token, login } = useAuthStore();
 
   useEffect(() => {
+    api.get('/health').catch(() => {});
+  }, []);
+
+  useEffect(() => {
     if (token && role === 'consumer') {
       navigate('/home');
     } else if (token && role === 'farmer') {

@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import api from '../api';
 import { Sprout, Leaf, Star, Zap, TrendingUp, ArrowRight, Sparkles, Globe, ShoppingCart, Truck, ShieldCheck } from 'lucide-react';
 import { useAuthStore } from '../store/useAuthStore';
 
@@ -26,6 +27,10 @@ const STATS = [
 export default function LandingPage() {
   const navigate = useNavigate();
   const { role, token } = useAuthStore();
+
+  useEffect(() => {
+    api.get('/health').catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (token) {

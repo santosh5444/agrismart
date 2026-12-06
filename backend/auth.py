@@ -15,7 +15,7 @@ import jwt  # PyJWT
 SECRET_KEY = os.environ.get("JWT_SECRET_KEY", "agrismart-jwt-signing-secret-key-2026")
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_HOURS = 24
-BCRYPT_ROUNDS = 10  # Optimized for performance
+BCRYPT_ROUNDS = 8  # Fast on free-tier CPUs while keeping strong bcrypt hashing
 
 USERS_FILE = os.path.join(os.path.dirname(__file__), "users.json")
 
@@ -84,11 +84,13 @@ def farmer_signup(name: str, email: str, password: str, mobile: str) -> dict:
 
 def farmer_login(identifier: str, password: str) -> dict:
     store = _load_users()
-    user = store["farmers"].get(identifier)
+    ident_clean = identifier.strip()
+    ident_lower = ident_clean.lower()
+    user = store["farmers"].get(ident_clean)
     
     if user is None:
         for u in store["farmers"].values():
-            if u.get("mobile") == identifier or u.get("email") == identifier:
+            if str(u.get("mobile", "")).strip() == ident_clean or str(u.get("email", "")).strip().lower() == ident_lower:
                 user = u
                 break
                 
@@ -134,11 +136,13 @@ def consumer_signup(name: str, email: str, password: str, mobile: str = "", loca
 
 def consumer_login(identifier: str, password: str) -> dict:
     store = _load_users()
-    user = store["consumers"].get(identifier)
+    ident_clean = identifier.strip()
+    ident_lower = ident_clean.lower()
+    user = store["consumers"].get(ident_clean)
     
     if user is None:
         for u in store["consumers"].values():
-            if u.get("mobile") == identifier or u.get("email") == identifier:
+            if str(u.get("mobile", "")).strip() == ident_clean or str(u.get("email", "")).strip().lower() == ident_lower:
                 user = u
                 break
                 

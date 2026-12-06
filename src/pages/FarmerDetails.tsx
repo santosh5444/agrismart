@@ -75,10 +75,10 @@ export default function FarmerDetails() {
         if (cropsRes.data.success) {
           const fetchedCrops = cropsRes.data.crops;
           setCrops(fetchedCrops);
+          setFetching(false);
           
           const now = new Date();
-          const preds: Record<string, number> = {};
-          // Deduplicate vegetable-district pairs to prevent redundant API calls
+          // Deduplicate vegetable-district pairs and enrich prices in background (non-blocking)
           const uniquePairs = new Map<string, { veg: string; dist: string }>();
           fetchedCrops.forEach((c: any) => {
             const key = `${c.vegetable}__${c.district}`;
@@ -87,26 +87,28 @@ export default function FarmerDetails() {
             }
           });
           const pairPreds: Record<string, number> = {};
-          await Promise.all(Array.from(uniquePairs.entries()).map(async ([key, pair]) => {
+          Promise.all(Array.from(uniquePairs.entries()).slice(0, 8).map(async ([key, pair]) => {
             try {
               const pRes = await api.post('/predict-price', {
                 vegetable: pair.veg, district: pair.dist, month: now.getMonth() + 1, year: now.getFullYear()
               });
               if (pRes.data.success) pairPreds[key] = pRes.data.predicted_price;
             } catch {}
-          }));
-          fetchedCrops.forEach((c: any) => {
-            const key = `${c.vegetable}__${c.district}`;
-            if (pairPreds[key] !== undefined) preds[c.id] = pairPreds[key];
+          })).then(() => {
+            const preds: Record<string, number> = {};
+            fetchedCrops.forEach((c: any) => {
+              const key = `${c.vegetable}__${c.district}`;
+              if (pairPreds[key] !== undefined) preds[c.id] = pairPreds[key];
+            });
+            setPredictions(preds);
           });
-          setPredictions(preds);
         }
       } catch (err) { console.error(err); }
       finally { setFetching(false); }
     };
     loadData();
 
-    // Sensible polling interval (15s) when window is active
+    // Lightweight background sync every 25s when window is active
     const pollInterval = setInterval(async () => {
       if (document.hidden) return;
       try {
@@ -122,7 +124,7 @@ export default function FarmerDetails() {
           if (ordRes.data.summary) setOrderSummary(ordRes.data.summary);
         }
       } catch {}
-    }, 15000);
+    }, 25000);
     return () => clearInterval(pollInterval);
   }, [farmerCropsEndpoint, farmerOrdersEndpoint]);
 
