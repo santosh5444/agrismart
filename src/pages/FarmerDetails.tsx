@@ -20,6 +20,7 @@ export default function FarmerDetails() {
   const [fetching, setFetching] = useState(true);
   const [formData, setFormData] = useState({ district: '', vegetable: '', quantity: '', price: '', street: '', city: '', pincode: '' });
   const [predictedPrice, setPredictedPrice] = useState<number | null>(null);
+  const [hubPrice, setHubPrice] = useState<number | null>(null);
   const [checkingPrice, setCheckingPrice] = useState(false);
   const [priceError, setPriceError] = useState<string | null>(null);
   const [location, setLocation] = useState<{ lat: number; lon: number } | null>(null);
@@ -135,21 +136,26 @@ export default function FarmerDetails() {
         try {
           const now = new Date();
           const res = await api.post('/predict-price', { vegetable: formData.vegetable, district: formData.district, month: now.getMonth() + 1, year: now.getFullYear() });
-          if (res.data.success) setPredictedPrice(res.data.predicted_price);
+          if (res.data.success) {
+            setPredictedPrice(res.data.predicted_price);
+            setHubPrice(res.data.hub_price ?? Math.max(1, Math.round(res.data.latest_price ?? res.data.predicted_price)));
+          }
         } catch {} finally { setCheckingPrice(false); }
-      } else { setPredictedPrice(null); }
+      } else { setPredictedPrice(null); setHubPrice(null); }
     };
     fetchPrediction();
   }, [formData.district, formData.vegetable]);
 
   useEffect(() => {
-    if (predictedPrice !== null && formData.price) {
+    const cap = hubPrice !== null ? Math.round(hubPrice) : (predictedPrice !== null ? Math.round(predictedPrice) : null);
+    if (cap !== null && formData.price) {
       const p = parseFloat(formData.price);
-      if (p < predictedPrice - 10 || p > predictedPrice + 10) {
-        setPriceError(`⚠️ Price must be within ₹10 of prediction (₹${(predictedPrice-10).toFixed(0)}-₹${(predictedPrice+10).toFixed(0)})`);
+      const minAllowed = Math.max(1, cap - 15);
+      if (p < minAllowed || p > cap) {
+        setPriceError(`⚠️ Ask price must be between ₹${minAllowed} and the daily Hub Rate ₹${cap}/kg`);
       } else { setPriceError(null); }
     } else { setPriceError(null); }
-  }, [formData.price, predictedPrice]);
+  }, [formData.price, predictedPrice, hubPrice]);
 
   const handleGetLocation = () => {
     if (!navigator.geolocation) return;
@@ -178,6 +184,8 @@ export default function FarmerDetails() {
         setFormData({ district: '', vegetable: '', quantity: '', price: '', street: '', city: '', pincode: '' });
         setLocation(null);
         toast.success("Crop listed successfully! 🌾");
+      } else {
+        toast.error(res.data.message || "Could not list crop");
       }
     } catch { toast.error("Server error"); } finally { setLoading(false); }
   };
@@ -205,7 +213,11 @@ export default function FarmerDetails() {
     const req = { ...currentCrop, ...diff, farmer_id: farmerId };
     try {
       const res = await api.put(`/farmer/crops/${cropId}`, req);
-      if (res.data.success) { setCrops(prev => prev.map(c => c.id === cropId ? { ...c, ...res.data.entry, id: cropId } : c)); }
+      if (res.data.success) {
+        setCrops(prev => prev.map(c => c.id === cropId ? { ...c, ...res.data.entry, id: cropId } : c));
+      } else {
+        toast.error(res.data.message || "Could not update crop");
+      }
     } catch { toast.error("Sync error"); }
   };
 
@@ -426,10 +438,22 @@ export default function FarmerDetails() {
             </div>}
 
             {formData.district && formData.vegetable && (
-              <div className="mt-5 p-4 rounded-2xl bg-blue-500/10 border border-blue-500/30 flex justify-between items-center text-center">
-                <div className="text-left"><h4 className="font-bold text-white text-sm">AI Market Prediction</h4><p className="text-[10px] text-blue-200/60">Based on recent trends in {formData.district}</p></div>
+              <div className="mt-5 p-4 rounded-2xl bg-blue-500/10 border border-blue-500/30 flex flex-wrap justify-between items-center gap-3 text-center">
+                <div className="text-left">
+                  <h4 className="font-bold text-white text-sm">Daily Hub Rate & AI Market Forecast</h4>
+                  <p className="text-[10px] text-blue-200/60">
+                    Fixed consumer rate in {formData.district}: {hubPrice !== null ? `₹${Math.round(hubPrice)}/kg` : '--'}
+                  </p>
+                </div>
                 <div className="flex items-center gap-3">
-                  {checkingPrice ? <Loader2 className="animate-spin text-blue-400" /> : <div className="text-2xl font-black text-blue-400">₹{predictedPrice !== null ? predictedPrice.toFixed(1) : '--'}<span className="text-xs ml-1">/kg</span></div>}
+                  {checkingPrice ? <Loader2 className="animate-spin text-blue-400" /> : (
+                    <div className="text-right">
+                      <div className="text-2xl font-black text-blue-400">₹{hubPrice !== null ? Math.round(hubPrice) : (predictedPrice !== null ? predictedPrice.toFixed(0) : '--')}<span className="text-xs ml-1">/kg</span></div>
+                      {predictedPrice !== null && (
+                        <div className="text-[10px] text-slate-400">AI Est: ₹{predictedPrice.toFixed(1)}/kg</div>
+                      )}
+                    </div>
+                  )}
                   <button
                     type="button"
                     onClick={() => setTrendModal({ open: true, vegetable: formData.vegetable, district: formData.district })}

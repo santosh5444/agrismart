@@ -2,6 +2,7 @@
 data_loader.py — Loads and merges all 5 datasets used by the system.
 """
 import os
+from typing import Optional
 import pandas as pd  # pyre-ignore[21]
 import numpy as np  # pyre-ignore[21]
 
@@ -202,6 +203,30 @@ prod_agg = (
 )
 
 vegs_df = price_agg.merge(prod_agg, on=["vegetable", "district"], how="left")
+
+_HUB_PRICE_MAP = {}
+_VEG_HUB_FALLBACK = {}
+if not vegs_df.empty and "latest_price" in vegs_df.columns:
+    for _, _row in vegs_df.iterrows():
+        _v = str(_row["vegetable"]).strip().lower()
+        _d = str(_row["district"]).strip().lower()
+        _lp = _row["latest_price"]
+        if pd.notna(_lp):
+            _HUB_PRICE_MAP[(_v, _d)] = float(max(1, round(float(_lp))))
+    for _v, _grp in vegs_df.groupby(vegs_df["vegetable"].str.strip().str.lower()):
+        _mean_p = _grp["latest_price"].mean()
+        if pd.notna(_mean_p):
+            _VEG_HUB_FALLBACK[_v] = float(max(1, round(float(_mean_p))))
+
+def get_hub_price(vegetable: str, district: str = "") -> Optional[float]:
+    """Return fixed daily whole-rupee AgriSmart Hub price anchored to latest market data."""
+    v = str(vegetable or "").strip().lower()
+    d = str(district or "").strip().lower()
+    if not v:
+        return None
+    if d and (v, d) in _HUB_PRICE_MAP:
+        return _HUB_PRICE_MAP[(v, d)]
+    return _VEG_HUB_FALLBACK.get(v)
 
 # ── District lookup (name → lat/lon) ──────────────────────────────────────
 district_lookup = (

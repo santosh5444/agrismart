@@ -11,9 +11,11 @@ from typing import Optional, List
 try:
     from ..db_helper import db_load, db_save
     from ..auth import decode_token
+    from ..data_loader import get_hub_price as _get_hub_price
 except ImportError:
     from db_helper import db_load, db_save
     from auth import decode_token
+    from data_loader import get_hub_price as _get_hub_price
 
 router = APIRouter(prefix="/api/farmer")
 
@@ -90,6 +92,13 @@ def submit_farmer_details(req: FarmerDetailsRequest, authorization: Optional[str
     if not _verify_farmer_auth(authorization, req.farmer_id, req.mobile):
         return {"success": False, "message": "Unauthorized farmer operation"}
 
+    hub_cap = _get_hub_price(req.vegetable, req.district)
+    if hub_cap is not None and float(req.price) > float(hub_cap):
+        return {
+            "success": False,
+            "message": f"Price cannot exceed today's AgriSmart Hub Rate of ₹{int(hub_cap)}/kg for {req.vegetable} in {req.district}."
+        }
+
     with _db_lock:
         crops = _load_crops()
         entry = req.dict()
@@ -115,6 +124,13 @@ def submit_farmer_details(req: FarmerDetailsRequest, authorization: Optional[str
 def update_crop(crop_id: str, req: FarmerDetailsRequest, authorization: Optional[str] = Header(None)):
     if not _verify_farmer_auth(authorization, req.farmer_id, req.mobile):
         return {"success": False, "message": "Unauthorized farmer operation"}
+
+    hub_cap = _get_hub_price(req.vegetable, req.district)
+    if hub_cap is not None and float(req.price) > float(hub_cap):
+        return {
+            "success": False,
+            "message": f"Price cannot exceed today's AgriSmart Hub Rate of ₹{int(hub_cap)}/kg for {req.vegetable} in {req.district}."
+        }
 
     with _db_lock:
         crops = _load_crops()
@@ -318,7 +334,9 @@ def _resolve_checkout_allocations(req: CheckoutRequest, crops: list):
                 return None, f"Insufficient combined stock for {target_veg} (only {round(pool_avail, 2)} kg available)"
 
             total_val = sum(float(cand[3].get("price", item.price_per_kg)) * cand[4] for cand in candidates)
-            pool_unit_price = round(total_val / pool_avail, 1)
+            hub_dist = target_dist or req_dist or (candidates[0][3].get("district", "") if candidates else "")
+            hub_p = _get_hub_price(target_veg, hub_dist)
+            consumer_unit_price = float(hub_p) if hub_p is not None else float(max(1, round(total_val / pool_avail)))
 
             candidates.sort(key=lambda x: (x[0], x[1], x[2]))
             remaining = qty_needed
@@ -328,7 +346,8 @@ def _resolve_checkout_allocations(req: CheckoutRequest, crops: list):
                 take = min(avail, remaining)
                 available_qty[cid] -= take
                 remaining = round(remaining - take, 6)
-                allocations.append((c, round(take, 4), pool_unit_price))
+                farmer_unit_price = float(c.get("price", consumer_unit_price))
+                allocations.append((c, round(take, 4), consumer_unit_price, farmer_unit_price))
         else:
             cid = str(item.product_id)
             c = crop_map.get(cid)
@@ -351,8 +370,10 @@ def _resolve_checkout_allocations(req: CheckoutRequest, crops: list):
                     return None, f"Home delivery only available within same district. {c.get('vegetable')} is in {c.get('district')}."
 
             available_qty[cid] -= qty_needed
-            unit_price = float(c.get("price", item.price_per_kg))
-            allocations.append((c, qty_needed, unit_price))
+            farmer_unit_price = float(c.get("price", item.price_per_kg))
+            hub_p = _get_hub_price(c.get("vegetable", ""), c.get("district", ""))
+            consumer_unit_price = float(hub_p) if hub_p is not None else farmer_unit_price
+            allocations.append((c, qty_needed, consumer_unit_price, farmer_unit_price))
 
     return allocations, None
 
@@ -378,9 +399,10 @@ def checkout_confirm(req: CheckoutRequest):
 
         order_items = []
         subtotal = 0.0
-        for c, take_qty, unit_price in allocations:
+        for c, take_qty, unit_price, farmer_unit_price in allocations:
             c["quantity"] = max(0.0, round(float(c.get("quantity", 0)) - take_qty, 4))
             line_total = round(unit_price * take_qty, 2)
+            farmer_payout = round(farmer_unit_price * take_qty, 2)
             subtotal += line_total
             order_items.append({
                 "product_id": str(c.get("id")),
@@ -392,6 +414,8 @@ def checkout_confirm(req: CheckoutRequest):
                 "quantity": float(take_qty),
                 "price_per_kg": unit_price,
                 "line_total": line_total,
+                "farmer_price_per_kg": farmer_unit_price,
+                "farmer_payout": farmer_payout,
                 "item_status": "pending",
             })
 
@@ -472,7 +496,7 @@ def get_farmer_orders(farmer_id: str = "", mobile: str = "", authorization: Opti
         my_items = [it for it in o.get("items", []) if _matches_farmer(it, farmer_id, mobile)]
         if not my_items:
             continue
-        farmer_subtotal = round(sum(float(it.get("line_total", 0)) for it in my_items), 2)
+        farmer_subtotal = round(sum(float(it.get("farmer_payout", it.get("line_total", 0))) for it in my_items), 2)
         farmer_status = _compute_order_status(my_items)
         total_earnings += farmer_subtotal
         if farmer_status in ("pending", "packing"):
@@ -492,8 +516,8 @@ def get_farmer_orders(farmer_id: str = "", mobile: str = "", authorization: Opti
                     "product_id": it.get("product_id"),
                     "vegetable": it.get("vegetable"),
                     "quantity": it.get("quantity"),
-                    "price_per_kg": it.get("price_per_kg"),
-                    "line_total": it.get("line_total"),
+                    "price_per_kg": it.get("farmer_price_per_kg", it.get("price_per_kg")),
+                    "line_total": it.get("farmer_payout", it.get("line_total")),
                     "item_status": it.get("item_status", "pending"),
                 }
                 for it in my_items
