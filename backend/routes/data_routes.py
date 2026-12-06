@@ -245,6 +245,8 @@ def trigger_training():
     model, encoders, mae = train_model(prices_df, production_df)
     _state["model"] = model
     _state["encoders"] = encoders
+    _prediction_cache.clear()
+    _recommendations_cache.clear()
     return {"success": True, "message": f"Model trained. MAE = ₹{mae:.2f}/kg"}
 
 def calculate_distance(lat1, lon1, lat2, lon2):

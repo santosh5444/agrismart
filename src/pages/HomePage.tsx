@@ -23,6 +23,14 @@ const VEG_EMOJIS: Record<string, string> = {
   Cucumber: '🥒', Cabbage: '🥬', Potato: '🥔', Corn: '🌽', Spinach: '🌿',
   Cauliflower: '🥦', Peas: '🫛', Beans: '🫘', Radish: '🔴', Ginger: '🪤',
 };
+const VEG_CATEGORIES: Record<string, string[]> = {
+  'All': [],
+  'Daily Staples': ['tomato', 'onion', 'potato', 'brinjal'],
+  'Leafy & Fresh': ['spinach', 'cabbage', 'cauliflower', 'peas', 'beans'],
+  'Gourds & Salad': ['bottle gourd', 'cucumber', 'okra', 'radish', 'carrot'],
+  'Spices & Peppers': ['green chilli', 'chilli', 'capsicum', 'ginger'],
+};
+
 const getEmoji = (name: string) => {
   const key = Object.keys(VEG_EMOJIS).find(k => name.toLowerCase().includes(k.toLowerCase()));
   return key ? VEG_EMOJIS[key] : '🥗';
@@ -30,6 +38,7 @@ const getEmoji = (name: string) => {
 
 export default function HomePage() {
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState('All');
   const [searchDistrict, setSearchDistrict] = useState(localStorage.getItem('consumer_location') || 'Guntur');
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [recommendations, setRecommendations] = useState<Recommendation[]>([]);
@@ -145,6 +154,13 @@ export default function HomePage() {
   }, [locationMode, manualStreet, manualCity, manualDistrict, manualPincode, districts]);
 
   const safeSearchResults = Array.isArray(searchResults) ? searchResults : [];
+  const displayedResults = selectedCategory === 'All'
+    ? safeSearchResults
+    : safeSearchResults.filter((res) => {
+        const keywords = VEG_CATEGORIES[selectedCategory] || [];
+        const vegName = String(res?.vegetable || '').toLowerCase();
+        return keywords.some((kw) => vegName.includes(kw));
+      });
   const safeDistricts = Array.isArray(districts) ? districts : [];
   const safeVegetables = Array.isArray(vegetables) ? vegetables : [];
   const safeRecommendations = Array.isArray(recommendations) ? recommendations : [];
@@ -385,7 +401,7 @@ export default function HomePage() {
                             <div className="flex justify-between"><h4 className="font-bold text-white">{it.vegetable}</h4><button onClick={() => removeItem(it.id, it.vegetable, it.farmer_id)} className="text-red-400"><Trash2 className="w-4 h-4" /></button></div>
                             <p className="text-[10px] text-slate-400 uppercase tracking-widest">{it.farmer_name}</p>
                             <div className="flex justify-between items-center mt-3">
-                              <div className="flex items-center gap-3 bg-black/40 rounded-lg p-1 border border-white/5"><button onClick={()=>updateQuantity(it.id, it.vegetable, it.quantity-1, it.farmer_id)}><Minus className="w-3" /></button><span className="text-xs font-bold">{it.quantity}</span><button onClick={()=>updateQuantity(it.id, it.vegetable, it.quantity+1, it.farmer_id)}><Plus className="w-3" /></button></div>
+                              <div className="flex items-center gap-3 bg-black/40 rounded-lg p-1 border border-white/5"><button onClick={()=>{ if (it.quantity <= 1) removeItem(it.id, it.vegetable, it.farmer_id); else updateQuantity(it.id, it.vegetable, it.quantity-1, it.farmer_id); }}><Minus className="w-3" /></button><span className="text-xs font-bold">{it.quantity}</span><button onClick={()=>{ const stockItem = safeSearchResults.find(r => String(r.id) === String(it.id) && String(r.farmer_id) === String(it.farmer_id)); if (stockItem && typeof stockItem.quantity === 'number' && it.quantity >= stockItem.quantity) { toast.error(`Only ${stockItem.quantity} kg available`); return; } updateQuantity(it.id, it.vegetable, it.quantity+1, it.farmer_id); }}><Plus className="w-3" /></button></div>
                               <div className="font-black text-white">₹{it.price * it.quantity}</div>
                             </div>
                           </div>
@@ -539,17 +555,20 @@ export default function HomePage() {
         )}
       </AnimatePresence>
 
-      <div className="space-y-8 pb-12">
-        <div className="relative overflow-hidden rounded-3xl p-8 glass" style={{ border: '1px solid rgba(34,197,94,0.2)' }}>
-          <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
-            <div className="flex items-center gap-3">
-              <div className="p-2 bg-green-500/20 rounded-xl"><Sparkles className="w-5 h-5 text-green-400" /></div>
-              <h2 className="text-white font-black text-xl">AI Price Predictor</h2>
-            </div>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-8 pb-24">
+        {/* Top Storefront Action Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">Fresh Farm Market</h1>
+            <p className="text-xs sm:text-sm text-slate-400">
+              Delivering to <b className="text-green-400">{userLocation}</b> · Direct from verified AP farms
+            </p>
+          </div>
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={() => setIsOrdersOpen(true)}
-              className="px-4 py-2 rounded-xl bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/30 text-blue-300 text-xs font-black flex items-center gap-2 transition-all shadow-lg"
+              className="px-4 py-2.5 rounded-xl bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/30 text-blue-300 text-xs font-black flex items-center gap-2 transition-all shadow-lg"
             >
               <ClipboardList className="w-4 h-4 text-blue-400" />
               <span>My Orders</span>
@@ -559,14 +578,6 @@ export default function HomePage() {
                 </span>
               )}
             </button>
-          </div>
-          <div className="flex flex-wrap gap-4 items-end">
-             <div className="flex-1 min-w-[150px]"><label className="text-xs font-bold uppercase block mb-1.5 text-green-300/70">Vegetable</label><select value={predVeg} onChange={e=>setPredVeg(e.target.value)} style={selectStyle}><option value="">Select...</option>{safeVegetables.map(v=><option key={v} value={v}>{v} {getVegTelugu(v) ? `(${getVegTelugu(v)})` : ''}</option>)}</select></div>
-             <div className="flex-1 min-w-[150px]"><label className="text-xs font-bold uppercase block mb-1.5 text-green-300/70">District</label><select value={predDistrict} onChange={e=>setPredDistrict(e.target.value)} style={selectStyle}><option value="">Select...</option>{safeDistricts.map(d=><option key={d.district} value={d.district}>{d.district}</option>)}</select></div>
-             <button onClick={handlePredict} disabled={!predVeg || !predDistrict || predLoading} className="px-8 py-3 rounded-xl font-black text-white bg-green-600 hover:bg-green-500 transition-all shadow-lg shadow-green-600/20 disabled:opacity-50 flex items-center gap-2">
-               {predLoading ? <Loader2 className="animate-spin w-4 h-4" /> : <Sparkles className="w-4 h-4" />} Predict
-             </button>
-             {predPrice !== null && !predLoading && <div className="flex items-center gap-2 rounded-xl px-5 py-3 bg-green-500/10 border border-green-500/40 animate-scale-in"><IndianRupee className="w-5 text-yellow-400" /><span className="text-2xl font-black text-white">{predPrice}</span><span className="text-xs text-slate-400">/kg</span></div>}
           </div>
         </div>
 
@@ -682,12 +693,12 @@ export default function HomePage() {
 
           {/* Blinkit-Style 3-Column Fresh Produce Store Grid */}
           <div className="lg:col-span-3 rounded-2xl glass border-green-500/20 shadow-xl p-5 sm:p-6">
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-5 pb-4 border-b border-white/5">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4 pb-4 border-b border-white/5">
               <div>
                 <h2 className="text-xl font-black text-white flex items-center gap-2">
                   <span>🛒 Fresh Farm Produce</span>
                   <span className="text-xs px-2.5 py-0.5 rounded-full bg-green-500/15 text-green-400 border border-green-500/25 font-bold">
-                    {safeSearchResults.length} available
+                    {displayedResults.length} available
                   </span>
                 </h2>
                 <p className="text-xs text-slate-400 mt-0.5">
@@ -700,20 +711,38 @@ export default function HomePage() {
               </div>
             </div>
 
-            {loadingSearch && safeSearchResults.length === 0 ? (
+            {/* Category Quick-Filter Pills */}
+            <div className="flex flex-wrap gap-2 mb-5">
+              {Object.keys(VEG_CATEGORIES).map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setSelectedCategory(cat)}
+                  className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition-all border ${
+                    selectedCategory === cat
+                      ? 'bg-green-600 text-white border-green-500 shadow-md shadow-green-600/20'
+                      : 'bg-white/5 text-slate-300 border-white/10 hover:border-green-500/30'
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+
+            {loadingSearch && displayedResults.length === 0 ? (
               <div className="py-24 flex flex-col items-center justify-center gap-3">
                 <Loader2 className="w-8 h-8 animate-spin text-green-400" />
                 <p className="text-xs text-slate-400">Loading fresh harvests...</p>
               </div>
-            ) : safeSearchResults.length === 0 ? (
+            ) : displayedResults.length === 0 ? (
               <div className="py-20 text-center space-y-2 opacity-70">
                 <Package className="w-12 h-12 mx-auto text-slate-500" />
                 <p className="font-bold text-white">No produce found for this filter</p>
-                <p className="text-xs text-slate-400">Try clearing your search box or choosing another district.</p>
+                <p className="text-xs text-slate-400">Try selecting "All" categories or clearing your search box.</p>
               </div>
             ) : (
               <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4 max-h-[620px] overflow-y-auto pr-1 custom-scrollbar">
-                {safeSearchResults.slice(0, 30).map((res, i) => {
+                {displayedResults.slice(0, 30).map((res, i) => {
                   if (!res) return null;
                   const distance = (consumerLoc && typeof res.lat === 'number' && !isNaN(res.lat) && typeof res.lon === 'number' && !isNaN(res.lon))
                     ? calculateDistance(consumerLoc.lat, consumerLoc.lon, res.lat, res.lon)
@@ -786,7 +815,13 @@ export default function HomePage() {
                           <span className="text-xs">{inCartItem.quantity} kg in cart</span>
                           <button
                             type="button"
-                            onClick={() => updateQuantity(inCartItem.id, inCartItem.vegetable, inCartItem.quantity + 1, inCartItem.farmer_id)}
+                            onClick={() => {
+                              if (typeof res.quantity === 'number' && inCartItem.quantity >= res.quantity) {
+                                toast.error(`Max available stock (${res.quantity} kg) reached`);
+                                return;
+                              }
+                              updateQuantity(inCartItem.id, inCartItem.vegetable, inCartItem.quantity + 1, inCartItem.farmer_id);
+                            }}
                             className="px-3 py-1.5 hover:bg-green-700 rounded-lg transition-colors"
                           >
                             <Plus className="w-3.5 h-3.5" />
@@ -849,6 +884,25 @@ export default function HomePage() {
                 </div>
               );
             })}
+          </div>
+        </div>
+
+        {/* AI Price Predictor Tool */}
+        <div className="relative overflow-hidden rounded-3xl p-6 sm:p-8 glass" style={{ border: '1px solid rgba(34,197,94,0.2)' }}>
+          <div className="flex items-center gap-3 mb-4">
+            <div className="p-2 bg-green-500/20 rounded-xl"><Sparkles className="w-5 h-5 text-green-400" /></div>
+            <div>
+              <h2 className="text-white font-black text-xl">AI Price Predictor</h2>
+              <p className="text-xs text-slate-400">Check fair market prices across Andhra Pradesh districts</p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-4 items-end">
+            <div className="flex-1 min-w-[150px]"><label className="text-xs font-bold uppercase block mb-1.5 text-green-300/70">Vegetable</label><select value={predVeg} onChange={e=>setPredVeg(e.target.value)} style={selectStyle}><option value="">Select...</option>{safeVegetables.map(v=><option key={v} value={v}>{v} {getVegTelugu(v) ? `(${getVegTelugu(v)})` : ''}</option>)}</select></div>
+            <div className="flex-1 min-w-[150px]"><label className="text-xs font-bold uppercase block mb-1.5 text-green-300/70">District</label><select value={predDistrict} onChange={e=>setPredDistrict(e.target.value)} style={selectStyle}><option value="">Select...</option>{safeDistricts.map(d=><option key={d.district} value={d.district}>{d.district}</option>)}</select></div>
+            <button onClick={handlePredict} disabled={!predVeg || !predDistrict || predLoading} className="px-8 py-3 rounded-xl font-black text-white bg-green-600 hover:bg-green-500 transition-all shadow-lg shadow-green-600/20 disabled:opacity-50 flex items-center gap-2">
+              {predLoading ? <Loader2 className="animate-spin w-4 h-4" /> : <Sparkles className="w-4 h-4" />} Predict
+            </button>
+            {predPrice !== null && !predLoading && <div className="flex items-center gap-2 rounded-xl px-5 py-3 bg-green-500/10 border border-green-500/40 animate-scale-in"><IndianRupee className="w-5 text-yellow-400" /><span className="text-2xl font-black text-white">{predPrice}</span><span className="text-xs text-slate-400">/kg</span></div>}
           </div>
         </div>
       </div>

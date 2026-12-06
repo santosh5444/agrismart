@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import api from '../api';
 import { Settings, ShieldCheck, Database, RefreshCw, Loader2, Award, Cpu, BarChart3 } from 'lucide-react';
+import toast from 'react-hot-toast';
 
 export default function SettingsPage() {
   const [info, setInfo] = useState<any>(null);
@@ -20,9 +21,13 @@ export default function SettingsPage() {
   const handleRetrain = async () => {
     setRefreshing(true);
     try {
-      await api.post('/train-model');
+      const res = await api.post('/train-model');
       await fetchInfo();
-    } catch (err) { console.error(err); }
+      toast.success(res.data?.message || 'AI model retrained successfully!');
+    } catch (err) {
+      console.error(err);
+      toast.error('Failed to retrain AI model');
+    }
     finally { setRefreshing(false); }
   };
 
@@ -38,7 +43,7 @@ export default function SettingsPage() {
   }
 
   return (
-    <div className="max-w-4xl mx-auto space-y-8 animate-slide-up">
+    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8 pb-24 space-y-8 animate-slide-up">
       {/* Page Header */}
       <div className="flex items-center gap-4 mb-2">
         <div

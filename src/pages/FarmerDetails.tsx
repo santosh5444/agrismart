@@ -47,8 +47,6 @@ export default function FarmerDetails() {
   const farmerCropsEndpoint = `/farmer/crops?${farmerQuery.toString()}`;
   const farmerOrdersEndpoint = `/farmer/orders?${farmerQuery.toString()}`;
 
-  console.log("[FarmerDetails] render. farmerId:", farmerId, "farmerMobile:", farmerMobile, "endpoint:", farmerCropsEndpoint);
-
   const fetchOrders = async () => {
     try {
       const ordRes = await api.get(farmerOrdersEndpoint);

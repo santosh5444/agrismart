@@ -286,9 +286,10 @@ export default function LiveDeliveryMap({ order, isOpen, onClose }: LiveDelivery
                 <button
                   type="button"
                   onClick={() => setSimProgress(0.05)}
-                  className="pointer-events-auto px-3 py-2 rounded-xl bg-yellow-400 hover:bg-yellow-300 text-slate-950 text-[11px] font-black flex items-center gap-1.5 shadow-xl transition-all"
+                  title="Simulate live rider approach"
+                  className="pointer-events-auto px-3 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 text-slate-200 border border-white/15 text-[10px] font-bold flex items-center gap-1.5 shadow-xl transition-all"
                 >
-                  <Play className="w-3 h-3 fill-current" /> Preview Live Rider Ride
+                  <Play className="w-3 h-3 text-yellow-400 fill-current" /> Live Demo
                 </button>
               )}
             </div>

@@ -131,8 +131,6 @@ export const useAuthStore = create<UserState & AuthActions>((set) => ({
     }
     // Clean query parameters and hash fragments
     checkPath = checkPath.split('?')[0].split('#')[0];
-    
-    console.log("[AuthStore] initialize called. routerPath:", routerPath, "checkPath:", checkPath);
 
     let activeRole: 'farmer' | 'consumer' | null = null;
     let activeToken: string | null = null;
@@ -166,7 +164,6 @@ export const useAuthStore = create<UserState & AuthActions>((set) => ({
         if (!isLandingPage && !isLoginPage) {
           const farmerToken = localStorage.getItem('persist_farmer_token');
           const consumerToken = localStorage.getItem('persist_consumer_token');
-          console.log("[AuthStore] fallback check in localStorage. farmerToken:", !!farmerToken, "consumerToken:", !!consumerToken);
           if (farmerToken && !consumerToken) {
             activeRole = 'farmer';
             activeToken = farmerToken;
@@ -177,8 +174,6 @@ export const useAuthStore = create<UserState & AuthActions>((set) => ({
         }
       }
     }
-
-    console.log("[AuthStore] detected activeRole:", activeRole, "activeToken exists:", !!activeToken);
 
     if (activeRole && activeToken) {
       const prefix = activeRole === 'farmer' ? 'persist_farmer_' : 'persist_consumer_';
@@ -210,7 +205,6 @@ export const useAuthStore = create<UserState & AuthActions>((set) => ({
       return;
     }
 
-    console.log("[AuthStore] no active session or token missing. Clearing session.");
     // Default: not logged in or no matching role found
     set({
       userId: null,
