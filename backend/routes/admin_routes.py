@@ -6,10 +6,10 @@ from pydantic import BaseModel
 
 try:
     from ..db_helper import db_load
-    from ..auth import create_token, decode_token
+    from ..auth import create_token, decode_token, driver_signup, list_drivers, delete_driver
 except ImportError:
     from db_helper import db_load
-    from auth import create_token, decode_token
+    from auth import create_token, decode_token, driver_signup, list_drivers, delete_driver
 
 router = APIRouter(prefix="/api/admin")
 
@@ -185,6 +185,7 @@ def admin_overview(authorization: Optional[str] = Header(None)):
     total_stock_kg = round(sum(max(0.0, float(c.get("quantity", 0) or 0)) for c in crops), 1)
     active_batches = sum(1 for c in crops if float(c.get("quantity", 0) or 0) > 0)
 
+    drivers = list_drivers()
     return {
         "success": True,
         "summary": {
@@ -202,8 +203,44 @@ def admin_overview(authorization: Optional[str] = Header(None)):
             "active_batches": active_batches,
             "registered_farmers": len(users.get("farmers", {})),
             "registered_consumers": len(users.get("consumers", {})),
+            "registered_drivers": len(drivers),
         },
         "farmer_settlements": farmer_settlements,
         "district_stats": district_stats,
         "recent_orders": recent_orders,
+        "drivers": drivers,
     }
+
+
+class AdminCreateDriverRequest(BaseModel):
+    name: str
+    mobile: str
+    password: str
+    vehicle: str = ""
+    district: str = "Guntur"
+
+
+@router.post("/drivers")
+def admin_create_driver(req: AdminCreateDriverRequest, authorization: Optional[str] = Header(None)):
+    if not _verify_admin(authorization):
+        return {"success": False, "message": "Unauthorized admin access"}
+    res = driver_signup(
+        name=req.name,
+        mobile=req.mobile,
+        password=req.password,
+        vehicle=req.vehicle,
+        district=req.district,
+    )
+    if "error" in res:
+        return {"success": False, "message": res["error"]}
+    return {"success": True, "driver": res}
+
+
+@router.delete("/drivers/{driver_id}")
+def admin_remove_driver(driver_id: str, authorization: Optional[str] = Header(None)):
+    if not _verify_admin(authorization):
+        return {"success": False, "message": "Unauthorized admin access"}
+    ok = delete_driver(driver_id)
+    if not ok:
+        return {"success": False, "message": "Driver not found"}
+    return {"success": True}

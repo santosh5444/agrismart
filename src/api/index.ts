@@ -28,9 +28,11 @@ api.interceptors.request.use(
     }
 
     const isAdminRoute = typeof window !== 'undefined' && (window.location.hash.includes('/admin') || window.location.pathname.includes('/admin'));
+    const isDriverRoute = typeof window !== 'undefined' && (window.location.hash.includes('/driver') || window.location.pathname.includes('/driver'));
     const isFarmerRoute = typeof window !== 'undefined' && (window.location.hash.includes('/farmer') || window.location.pathname.includes('/farmer'));
     const token =
       (isAdminRoute ? sessionStorage.getItem('agrismart_admin_token') : null) ||
+      (isDriverRoute ? sessionStorage.getItem('agrismart_driver_token') : null) ||
       sessionStorage.getItem('token') ||
       (isFarmerRoute
         ? localStorage.getItem('persist_farmer_token') || localStorage.getItem('persist_consumer_token')

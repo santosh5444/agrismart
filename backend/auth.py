@@ -218,3 +218,126 @@ def consumer_login(identifier: str, password: str) -> dict:
 
     token = create_token({"sub": uid, "email": uemail, "role": "consumer", "mobile": umob})
     return {"token": token, "consumer_id": uid, "name": uname, "mobile": umob, "location": loc, "email": uemail}
+
+# ── Delivery Driver Auth ──────────────────────────────────────────────────
+
+def driver_signup(name: str, mobile: str, password: str, vehicle: str = "", district: str = "Guntur", email: str = "") -> dict:
+    email_clean = _norm_email(email)
+    mobile_clean = (mobile or "").strip()
+    mobile_digits = _mobile_digits(mobile_clean)
+    name_clean = (name or "").strip() or "Delivery Partner"
+    vehicle_clean = (vehicle or "").strip().upper() or "AP-07-AG-NEW"
+    dist_clean = (district or "").strip() or "Guntur"
+
+    if not mobile_clean and not email_clean:
+        return {"error": "Mobile Number or Email is required"}
+    if not password or len(password) < 4:
+        return {"error": "Password must be at least 4 characters"}
+
+    with _auth_lock:
+        store = _load_users()
+        drivers = store.setdefault("drivers", {})
+        for key, user in drivers.items():
+            if email_clean and (_norm_email(key) == email_clean or _norm_email(user.get("email", "")) == email_clean):
+                return {"error": "Email already registered. Please Sign In instead."}
+            u_digits = _mobile_digits(str(user.get("mobile", "")))
+            if mobile_clean and ((mobile_digits and u_digits == mobile_digits) or str(user.get("mobile", "")).strip() == mobile_clean):
+                return {"error": "Mobile already registered. Please Sign In instead."}
+
+        uid = str(uuid.uuid4())
+        key = mobile_clean if mobile_clean else email_clean
+        drivers[key] = {
+            "id": uid,
+            "name": name_clean,
+            "email": email_clean,
+            "mobile": mobile_clean,
+            "vehicle": vehicle_clean,
+            "district": dist_clean,
+            "password": hash_password(password),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        _save_users(store)
+
+    token = create_token({
+        "sub": uid,
+        "role": "driver",
+        "name": name_clean,
+        "mobile": mobile_clean,
+        "vehicle": vehicle_clean,
+        "district": dist_clean,
+    })
+    return {
+        "id": uid,
+        "driver_id": uid,
+        "token": token,
+        "name": name_clean,
+        "email": email_clean,
+        "mobile": mobile_clean,
+        "vehicle": vehicle_clean,
+        "district": dist_clean,
+    }
+
+def driver_login(identifier: str, password: str) -> dict:
+    store = _load_users()
+    user = _find_user(store.get("drivers", {}), identifier)
+    if user is None:
+        return {"error": "Driver account not found"}
+    if not verify_password(password, str(user.get("password", ""))):
+        return {"error": "Incorrect password"}
+
+    uid = str(user.get("id", ""))
+    uname = str(user.get("name", "Delivery Partner"))
+    umob = str(user.get("mobile", ""))
+    uemail = str(user.get("email", ""))
+    uveh = str(user.get("vehicle", "AP-07-AG"))
+    udist = str(user.get("district", "Guntur"))
+
+    token = create_token({
+        "sub": uid,
+        "role": "driver",
+        "name": uname,
+        "mobile": umob,
+        "vehicle": uveh,
+        "district": udist,
+    })
+    return {
+        "token": token,
+        "driver_id": uid,
+        "name": uname,
+        "mobile": umob,
+        "email": uemail,
+        "vehicle": uveh,
+        "district": udist,
+    }
+
+def list_drivers() -> list:
+    store = _load_users()
+    drivers = store.get("drivers", {})
+    out = []
+    for key, u in drivers.items():
+        out.append({
+            "key": key,
+            "id": str(u.get("id", "")),
+            "name": str(u.get("name", "")),
+            "mobile": str(u.get("mobile", "")),
+            "email": str(u.get("email", "")),
+            "vehicle": str(u.get("vehicle", "")),
+            "district": str(u.get("district", "")),
+            "created_at": str(u.get("created_at", "")),
+        })
+    return out
+
+def delete_driver(driver_id: str) -> bool:
+    with _auth_lock:
+        store = _load_users()
+        drivers = store.get("drivers", {})
+        target_key = None
+        for k, u in drivers.items():
+            if str(u.get("id", "")) == str(driver_id):
+                target_key = k
+                break
+        if target_key is None:
+            return False
+        del drivers[target_key]
+        _save_users(store)
+        return True

@@ -13,6 +13,10 @@ interface TrackingInfo {
   hub_lon?: number;
   dest_lat?: number;
   dest_lon?: number;
+  rider_lat?: number;
+  rider_lon?: number;
+  rider_updated_at?: string | null;
+  driver_id?: string | null;
   dispatched_at?: string | null;
   delivered_at?: string | null;
 }
@@ -135,13 +139,26 @@ export default function LiveDeliveryMap({ order, isOpen, onClose, onOrderDeliver
 
   if (!isOpen || !order) return null;
 
-  const riderLat = hubLat + (destLat - hubLat) * progress;
-  const riderLon = hubLon + (destLon - hubLon) * progress;
+  const serverStatus = String(order.status || 'pending').toLowerCase();
+  const hasLiveDriverGps =
+    simProgress === null &&
+    serverStatus !== 'delivered' &&
+    typeof tracking.rider_lat === 'number' &&
+    typeof tracking.rider_lon === 'number';
+
+  const riderLat = hasLiveDriverGps
+    ? Number(tracking.rider_lat)
+    : hubLat + (destLat - hubLat) * progress;
+  const riderLon = hasLiveDriverGps
+    ? Number(tracking.rider_lon)
+    : hubLon + (destLon - hubLon) * progress;
 
   const remainingKm = calculateDistance(riderLat, riderLon, destLat, destLon) ?? 0;
-  const etaMins = progress >= 0.99 ? 0 : Math.max(1, Math.ceil(remainingKm * 4 + 2));
+  const etaMins =
+    serverStatus === 'delivered' || (!hasLiveDriverGps && progress >= 0.99)
+      ? 0
+      : Math.max(1, Math.ceil(remainingKm * 4 + 2));
 
-  const serverStatus = String(order.status || 'pending').toLowerCase();
   const effectiveStatus =
     serverStatus === 'delivered'
       ? 'delivered'
@@ -295,13 +312,16 @@ export default function LiveDeliveryMap({ order, isOpen, onClose, onOrderDeliver
                   <span className="text-green-400">Arrived at Doorstep</span>
                 ) : (
                   <span>
+                    {hasLiveDriverGps && (
+                      <span className="text-emerald-400 mr-1.5">● LIVE GPS ·</span>
+                    )}
                     {remainingKm < 1 ? `${Math.max(50, Math.round(remainingKm * 1000))} m` : `${remainingKm} km`} away ·{' '}
                     <span className="text-green-400">{etaMins} min ETA</span>
                   </span>
                 )}
               </div>
 
-              {effectiveStatus !== 'delivered' && simProgress === null && (
+              {effectiveStatus !== 'delivered' && simProgress === null && !hasLiveDriverGps && (
                 <button
                   type="button"
                   onClick={() => setSimProgress(0.05)}

@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import api from '../api';
 import {
   ShieldCheck, Lock, IndianRupee, TrendingUp, Users, Package,
-  RefreshCw, LogOut, Loader2, CheckCircle2, Clock, Truck, PackageCheck, MapPin
+  RefreshCw, LogOut, Loader2, CheckCircle2, Clock, Truck, PackageCheck, MapPin, Plus, Trash2
 } from 'lucide-react';
 import toast, { Toaster } from 'react-hot-toast';
 
@@ -16,7 +16,9 @@ export default function AdminDashboard() {
 
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<any>(null);
-  const [activeTab, setActiveTab] = useState<'orders' | 'farmers' | 'districts'>('orders');
+  const [activeTab, setActiveTab] = useState<'orders' | 'farmers' | 'districts' | 'drivers'>('orders');
+  const [newDriver, setNewDriver] = useState({ name: '', mobile: '', vehicle: '', district: 'Guntur', password: '' });
+  const [creatingDriver, setCreatingDriver] = useState(false);
 
   const fetchOverview = async (tokenOverride?: string) => {
     const tok = tokenOverride || adminToken;
@@ -133,6 +135,42 @@ export default function AdminDashboard() {
   const recentOrders = data?.recent_orders || [];
   const farmerSettlements = data?.farmer_settlements || [];
   const districtStats = data?.district_stats || [];
+  const drivers = data?.drivers || [];
+
+  const handleCreateDriver = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreatingDriver(true);
+    try {
+      const res = await api.post('/admin/drivers', newDriver, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      if (res.data.success) {
+        toast.success(`Driver ${newDriver.name} created!`);
+        setNewDriver({ name: '', mobile: '', vehicle: '', district: 'Guntur', password: '' });
+        fetchOverview();
+      } else {
+        toast.error(res.data.message || 'Could not add driver');
+      }
+    } catch {
+      toast.error('Server error creating driver');
+    } finally {
+      setCreatingDriver(false);
+    }
+  };
+
+  const handleDeleteDriver = async (driverId: string) => {
+    try {
+      const res = await api.delete(`/admin/drivers/${encodeURIComponent(driverId)}`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      if (res.data.success) {
+        toast.success('Driver removed');
+        fetchOverview();
+      }
+    } catch {
+      toast.error('Failed to delete driver');
+    }
+  };
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 pb-24 space-y-6">
@@ -214,11 +252,12 @@ export default function AdminDashboard() {
       </div>
 
       {/* Tabs */}
-      <div className="flex p-1.5 rounded-2xl bg-slate-900/70 border border-white/10">
+      <div className="flex flex-wrap p-1.5 rounded-2xl bg-slate-900/70 border border-white/10 gap-1">
         {[
           { id: 'orders', label: `Recent Orders (${recentOrders.length})` },
           { id: 'farmers', label: `Farmer Settlements (${farmerSettlements.length})` },
           { id: 'districts', label: `District Hubs (${districtStats.length})` },
+          { id: 'drivers', label: `Drivers (${drivers.length})` },
         ].map((tab) => (
           <button
             key={tab.id}
@@ -327,7 +366,7 @@ export default function AdminDashboard() {
             </div>
           )}
         </div>
-      ) : (
+      ) : activeTab === 'districts' ? (
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {districtStats.length === 0 ? (
             <div className="col-span-full p-14 rounded-3xl glass border-white/10 text-center text-sm text-slate-400">
@@ -361,6 +400,97 @@ export default function AdminDashboard() {
               </div>
             ))
           )}
+        </div>
+      ) : null}
+
+      {activeTab === 'drivers' && (
+        <div className="space-y-5">
+          <div className="p-6 rounded-3xl glass border-amber-500/20 space-y-4">
+            <h3 className="text-base font-black text-white flex items-center gap-2">
+              <Truck className="w-5 h-5 text-amber-400" /> Add Delivery Partner
+            </h3>
+            <form onSubmit={handleCreateDriver} className="grid sm:grid-cols-2 lg:grid-cols-6 gap-3">
+              <input
+                type="text"
+                required
+                placeholder="Driver Name"
+                value={newDriver.name}
+                onChange={(e) => setNewDriver({ ...newDriver, name: e.target.value })}
+                className="input-dark text-xs"
+              />
+              <input
+                type="text"
+                required
+                placeholder="Mobile Number"
+                value={newDriver.mobile}
+                onChange={(e) => setNewDriver({ ...newDriver, mobile: e.target.value })}
+                className="input-dark text-xs"
+              />
+              <input
+                type="text"
+                placeholder="Vehicle (AP-07-...)"
+                value={newDriver.vehicle}
+                onChange={(e) => setNewDriver({ ...newDriver, vehicle: e.target.value })}
+                className="input-dark text-xs"
+              />
+              <input
+                type="text"
+                placeholder="District (e.g. Guntur)"
+                value={newDriver.district}
+                onChange={(e) => setNewDriver({ ...newDriver, district: e.target.value })}
+                className="input-dark text-xs"
+              />
+              <input
+                type="password"
+                required
+                minLength={4}
+                placeholder="Password"
+                value={newDriver.password}
+                onChange={(e) => setNewDriver({ ...newDriver, password: e.target.value })}
+                className="input-dark text-xs"
+              />
+              <button
+                type="submit"
+                disabled={creatingDriver}
+                className="py-2.5 px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 disabled:opacity-50"
+              >
+                {creatingDriver ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                Add Driver
+              </button>
+            </form>
+            <p className="text-[11px] text-slate-400">
+              Drivers sign in directly at <code className="text-amber-300">/driver</code> (hidden route — not linked on the homepage). Drivers can also self-register at <code className="text-amber-300">/driver</code> using your Render <code className="text-slate-300">DRIVER_INVITE_CODE</code>.
+            </p>
+          </div>
+
+          <div className="rounded-3xl glass border-white/10 overflow-hidden shadow-2xl">
+            {drivers.length === 0 ? (
+              <div className="p-12 text-center text-sm text-slate-400">
+                No delivery partners registered yet. Add one above or invite drivers to <code className="text-amber-300">/driver</code>.
+              </div>
+            ) : (
+              <div className="divide-y divide-white/5">
+                {drivers.map((drv: any) => (
+                  <div key={drv.id} className="p-4 flex items-center justify-between gap-4 hover:bg-white/5">
+                    <div>
+                      <div className="font-bold text-white text-sm">{drv.name}</div>
+                      <div className="text-[11px] text-slate-400">
+                        📞 {drv.mobile} · 🛵 {drv.vehicle} · 📍 {drv.district}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteDriver(drv.id)}
+                      className="p-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20"
+                      title="Remove Driver"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

@@ -18,6 +18,7 @@ try:
     from .routes.data_routes import router as data_router, set_state
     from .routes.ai_routes import router as ai_router, set_state as set_ai_state
     from .routes.admin_routes import router as admin_router
+    from .routes.driver_routes import router as driver_router
 except ImportError:
     from data_loader import (
         prices_df, production_df, vegs_df, districts_df,
@@ -31,6 +32,7 @@ except ImportError:
     from routes.data_routes import router as data_router, set_state
     from routes.ai_routes import router as ai_router, set_state as set_ai_state
     from routes.admin_routes import router as admin_router
+    from routes.driver_routes import router as driver_router
 
 model, encoders = None, None
 
@@ -124,6 +126,7 @@ app.include_router(farmer_router)
 app.include_router(data_router)
 app.include_router(ai_router)
 app.include_router(admin_router)
+app.include_router(driver_router)
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):

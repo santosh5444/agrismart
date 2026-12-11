@@ -15,6 +15,7 @@ const FarmerDetails = lazy(() => import('./pages/FarmerDetails'));
 const HomePage = lazy(() => import('./pages/HomePage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
+const DriverPortal = lazy(() => import('./pages/DriverPortal'));
 
 // Fallback loader for suspense instances
 const PageLoader = () => (
@@ -98,6 +99,11 @@ function App() {
             <Route
               path="/admin"
               element={<AdminDashboard />}
+            />
+
+            <Route
+              path="/driver"
+              element={<DriverPortal />}
             />
 
             <Route path="*" element={<Navigate to={fallbackPath} replace />} />

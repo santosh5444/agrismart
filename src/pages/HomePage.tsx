@@ -420,7 +420,7 @@ export default function HomePage() {
     fetchConsumerOrders();
     const orderPoll = setInterval(() => {
       if (!document.hidden) fetchConsumerOrders();
-    }, 10000);
+    }, trackedOrder ? 4000 : 10000);
     return () => clearInterval(orderPoll);
   }, [isOrdersOpen, Boolean(trackedOrder)]);
 

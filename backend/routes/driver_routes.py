@@ -1,0 +1,237 @@
+import os
+import hmac
+import threading
+from datetime import datetime, timezone
+from typing import Optional
+from fastapi import APIRouter, Header
+from pydantic import BaseModel
+
+try:
+    from ..db_helper import db_load, db_save
+    from ..auth import driver_signup, driver_login, decode_token
+except ImportError:
+    from db_helper import db_load, db_save
+    from auth import driver_signup, driver_login, decode_token
+
+router = APIRouter(prefix="/api/driver")
+
+_driver_lock = threading.Lock()
+DEFAULT_DRIVER_INVITE_CODE = "agrismart-driver-2026"
+
+
+class DriverSignupRequest(BaseModel):
+    name: str
+    mobile: str
+    password: str
+    vehicle: str = ""
+    district: str = "Guntur"
+    email: str = ""
+    invite_code: str = ""
+
+
+class DriverLoginRequest(BaseModel):
+    identifier: str
+    password: str
+
+
+class DriverLocationRequest(BaseModel):
+    lat: float
+    lon: float
+
+
+class DriverClaimRequest(BaseModel):
+    lat: Optional[float] = None
+    lon: Optional[float] = None
+
+
+def _verify_driver(authorization: Optional[str]) -> Optional[dict]:
+    if not authorization or not isinstance(authorization, str):
+        return None
+    token = authorization.replace("Bearer ", "").strip()
+    decoded = decode_token(token)
+    if decoded and decoded.get("role") == "driver":
+        return decoded
+    return None
+
+
+@router.post("/signup")
+def api_driver_signup(req: DriverSignupRequest):
+    expected_code = (os.environ.get("DRIVER_INVITE_CODE") or DEFAULT_DRIVER_INVITE_CODE).strip()
+    supplied_code = (req.invite_code or "").strip()
+    if not supplied_code or not hmac.compare_digest(supplied_code, expected_code):
+        return {"success": False, "message": "Invalid Driver Invite Code. Ask your AgriSmart Hub Admin."}
+
+    res = driver_signup(
+        name=req.name,
+        mobile=req.mobile,
+        password=req.password,
+        vehicle=req.vehicle,
+        district=req.district,
+        email=req.email,
+    )
+    if "error" in res:
+        return {"success": False, "message": res["error"]}
+    return {"success": True, **res}
+
+
+@router.post("/login")
+def api_driver_login(req: DriverLoginRequest):
+    res = driver_login(req.identifier, req.password)
+    if "error" in res:
+        return {"success": False, "message": res["error"]}
+    return {"success": True, **res}
+
+
+@router.get("/orders")
+def get_driver_orders(authorization: Optional[str] = Header(None)):
+    driver = _verify_driver(authorization)
+    if not driver:
+        return {"success": False, "message": "Unauthorized driver access"}
+
+    driver_id = str(driver.get("sub", ""))
+    orders = db_load("orders", [])
+    sorted_orders = sorted(orders, key=lambda o: str(o.get("created_at") or ""), reverse=True)
+
+    driver_orders = []
+    for o in sorted_orders:
+        tracking = o.get("tracking") or {}
+        assigned_id = str(tracking.get("driver_id") or "")
+        status = str(o.get("status") or "pending").lower()
+
+        # Drivers see orders they claimed, OR unassigned active orders available to pick up
+        if assigned_id and assigned_id != driver_id:
+            continue
+        if not assigned_id and status == "delivered":
+            continue
+
+        items = o.get("items") or []
+        item_parts = [f"{float(it.get('quantity', 0) or 0):g}kg {it.get('vegetable', 'Crop')}" for it in items]
+        pickup_districts = sorted({str(it.get("district") or "").strip() for it in items if it.get("district")})
+
+        driver_orders.append({
+            "id": o.get("id"),
+            "created_at": o.get("created_at"),
+            "status": status,
+            "consumer_name": o.get("consumer_name", "Customer"),
+            "consumer_mobile": o.get("consumer_mobile", ""),
+            "delivery_address": o.get("delivery_address", ""),
+            "consumer_district": o.get("consumer_district", ""),
+            "payment_method": o.get("payment_method", "Cash on Delivery"),
+            "payment_status": o.get("payment_status", "Pay on Delivery"),
+            "total_amount": o.get("total_amount", 0),
+            "items_summary": ", ".join(item_parts),
+            "pickup_district": ", ".join(pickup_districts) or o.get("consumer_district", ""),
+            "claimed_by_me": assigned_id == driver_id,
+            "tracking": tracking,
+        })
+
+    return {"success": True, "orders": driver_orders}
+
+
+@router.put("/orders/{order_id}/claim")
+def claim_and_dispatch_order(order_id: str, req: DriverClaimRequest = DriverClaimRequest(), authorization: Optional[str] = Header(None)):
+    driver = _verify_driver(authorization)
+    if not driver:
+        return {"success": False, "message": "Unauthorized driver operation"}
+
+    driver_id = str(driver.get("sub", ""))
+    driver_name = str(driver.get("name", "Delivery Partner"))
+    driver_vehicle = str(driver.get("vehicle", "AP-07-AG"))
+
+    with _driver_lock:
+        orders = db_load("orders", [])
+        now_iso = datetime.now(timezone.utc).isoformat()
+        target = None
+
+        for o in orders:
+            if o.get("id") == order_id:
+                tracking = o.setdefault("tracking", {})
+                existing_driver = str(tracking.get("driver_id") or "")
+                if existing_driver and existing_driver != driver_id:
+                    return {"success": False, "message": "Order already claimed by another driver"}
+                if str(o.get("status") or "").lower() == "delivered":
+                    return {"success": False, "message": "Order is already delivered"}
+
+                tracking["driver_id"] = driver_id
+                tracking["rider_name"] = driver_name
+                tracking["rider_vehicle"] = driver_vehicle
+                if not tracking.get("dispatched_at"):
+                    tracking["dispatched_at"] = now_iso
+                if req.lat is not None and req.lon is not None:
+                    tracking["rider_lat"] = round(float(req.lat), 6)
+                    tracking["rider_lon"] = round(float(req.lon), 6)
+                    tracking["rider_updated_at"] = now_iso
+
+                for it in o.get("items", []):
+                    if str(it.get("item_status") or "").lower() != "delivered":
+                        it["item_status"] = "dispatched"
+                o["status"] = "dispatched"
+                target = o
+                break
+
+        if not target:
+            return {"success": False, "message": "Order not found"}
+        db_save("orders", orders)
+        return {"success": True, "status": "dispatched", "tracking": target.get("tracking")}
+
+
+@router.put("/orders/{order_id}/location")
+def update_driver_location(order_id: str, req: DriverLocationRequest, authorization: Optional[str] = Header(None)):
+    driver = _verify_driver(authorization)
+    if not driver:
+        return {"success": False, "message": "Unauthorized driver operation"}
+
+    driver_id = str(driver.get("sub", ""))
+    with _driver_lock:
+        orders = db_load("orders", [])
+        now_iso = datetime.now(timezone.utc).isoformat()
+        for o in orders:
+            if o.get("id") == order_id:
+                tracking = o.setdefault("tracking", {})
+                existing_driver = str(tracking.get("driver_id") or "")
+                if existing_driver and existing_driver != driver_id:
+                    return {"success": False, "message": "Order belongs to another driver"}
+                tracking["rider_lat"] = round(float(req.lat), 6)
+                tracking["rider_lon"] = round(float(req.lon), 6)
+                tracking["rider_updated_at"] = now_iso
+                db_save("orders", orders)
+                return {"success": True, "rider_lat": tracking["rider_lat"], "rider_lon": tracking["rider_lon"]}
+        return {"success": False, "message": "Order not found"}
+
+
+@router.put("/orders/{order_id}/deliver")
+def driver_complete_delivery(order_id: str, req: DriverClaimRequest = DriverClaimRequest(), authorization: Optional[str] = Header(None)):
+    driver = _verify_driver(authorization)
+    if not driver:
+        return {"success": False, "message": "Unauthorized driver operation"}
+
+    driver_id = str(driver.get("sub", ""))
+    with _driver_lock:
+        orders = db_load("orders", [])
+        now_iso = datetime.now(timezone.utc).isoformat()
+        for o in orders:
+            if o.get("id") == order_id:
+                tracking = o.setdefault("tracking", {})
+                existing_driver = str(tracking.get("driver_id") or "")
+                if existing_driver and existing_driver != driver_id:
+                    return {"success": False, "message": "Order belongs to another driver"}
+
+                for it in o.get("items", []):
+                    it["item_status"] = "delivered"
+                o["status"] = "delivered"
+                if o.get("payment_status") == "Pay on Delivery":
+                    o["payment_status"] = "Paid on Delivery"
+                if not tracking.get("dispatched_at"):
+                    tracking["dispatched_at"] = now_iso
+                tracking["delivered_at"] = now_iso
+                if req.lat is not None and req.lon is not None:
+                    tracking["rider_lat"] = round(float(req.lat), 6)
+                    tracking["rider_lon"] = round(float(req.lon), 6)
+                elif tracking.get("dest_lat") is not None and tracking.get("dest_lon") is not None:
+                    tracking["rider_lat"] = tracking["dest_lat"]
+                    tracking["rider_lon"] = tracking["dest_lon"]
+                tracking["rider_updated_at"] = now_iso
+
+                db_save("orders", orders)
+                return {"success": True, "status": "delivered"}
+        return {"success": False, "message": "Order not found"}
