@@ -1,8 +1,8 @@
-import { useEffect, useState, useMemo, useRef } from 'react';
+import { useEffect } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { X, Truck, CheckCircle2, PackageCheck, Clock, MapPin, Star, Navigation, Play } from 'lucide-react';
+import { X, Truck, CheckCircle2, PackageCheck, Clock, MapPin, Star, Navigation } from 'lucide-react';
 import { calculateDistance } from '../utils/distance';
 
 interface TrackingInfo {
@@ -34,7 +34,6 @@ interface LiveDeliveryMapProps {
   } | null;
   isOpen: boolean;
   onClose: () => void;
-  onOrderDelivered?: (orderId: string) => void;
 }
 
 const createCustomMarker = (html: string, size: [number, number], anchor: [number, number]) => {
@@ -83,110 +82,60 @@ function FitRouteBounds({ hub, dest }: { hub: [number, number]; dest: [number, n
   return null;
 }
 
-export default function LiveDeliveryMap({ order, isOpen, onClose, onOrderDelivered }: LiveDeliveryMapProps) {
-  const [simProgress, setSimProgress] = useState<number | null>(null);
-  const [nowTick, setNowTick] = useState(Date.now());
-  const deliveredNotifiedRef = useRef(false);
-
-  useEffect(() => {
-    deliveredNotifiedRef.current = false;
-    setSimProgress(null);
-  }, [order?.id, isOpen]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const timer = setInterval(() => {
-      setNowTick(Date.now());
-      setSimProgress((prev) => {
-        if (prev === null || prev >= 1) return prev;
-        return Math.min(1, +(prev + 0.08).toFixed(3));
-      });
-    }, 750);
-    return () => clearInterval(timer);
-  }, [isOpen, order?.id]);
-
-  useEffect(() => {
-    if (!isOpen || !order) return;
-    if (simProgress !== null && simProgress >= 1 && !deliveredNotifiedRef.current) {
-      deliveredNotifiedRef.current = true;
-      if (String(order.status || '').toLowerCase() !== 'delivered') {
-        onOrderDelivered?.(order.id);
-      }
-    }
-  }, [simProgress, isOpen, order?.id, order?.status, onOrderDelivered]);
-
+export default function LiveDeliveryMap({ order, isOpen, onClose }: LiveDeliveryMapProps) {
   const tracking = order?.tracking || {};
   const hubLat = typeof tracking.hub_lat === 'number' ? tracking.hub_lat : 16.3287;
   const hubLon = typeof tracking.hub_lon === 'number' ? tracking.hub_lon : 80.4185;
   const destLat = typeof tracking.dest_lat === 'number' ? tracking.dest_lat : 16.3067;
   const destLon = typeof tracking.dest_lon === 'number' ? tracking.dest_lon : 80.4365;
 
-  const progress = useMemo(() => {
-    if (!order) return 0;
-    if (simProgress !== null) return simProgress;
-    const st = String(order.status || 'pending').toLowerCase();
-    if (st === 'delivered') return 1;
-    if (st === 'dispatched') {
-      if (tracking.dispatched_at) {
-        const elapsedSec = Math.max(0, (nowTick - new Date(tracking.dispatched_at).getTime()) / 1000);
-        return Math.min(0.95, 0.12 + (elapsedSec / 60) * 0.83);
-      }
-      return 0.45;
-    }
-    if (st === 'packing') return 0.05;
-    return 0;
-  }, [order, simProgress, nowTick, tracking.dispatched_at]);
-
   if (!isOpen || !order) return null;
 
   const serverStatus = String(order.status || 'pending').toLowerCase();
+  const driverAccepted =
+    Boolean(tracking.driver_id) || serverStatus === 'dispatched' || serverStatus === 'delivered';
   const hasLiveDriverGps =
-    simProgress === null &&
+    driverAccepted &&
     serverStatus !== 'delivered' &&
     typeof tracking.rider_lat === 'number' &&
     typeof tracking.rider_lon === 'number';
 
-  const riderLat = hasLiveDriverGps
+  const riderLat = serverStatus === 'delivered'
+    ? destLat
+    : hasLiveDriverGps
     ? Number(tracking.rider_lat)
-    : hubLat + (destLat - hubLat) * progress;
-  const riderLon = hasLiveDriverGps
+    : hubLat;
+  const riderLon = serverStatus === 'delivered'
+    ? destLon
+    : hasLiveDriverGps
     ? Number(tracking.rider_lon)
-    : hubLon + (destLon - hubLon) * progress;
+    : hubLon;
 
   const remainingKm = calculateDistance(riderLat, riderLon, destLat, destLon) ?? 0;
   const etaMins =
-    serverStatus === 'delivered' || (!hasLiveDriverGps && progress >= 0.99)
+    serverStatus === 'delivered'
       ? 0
       : Math.max(1, Math.ceil(remainingKm * 4 + 2));
-
-  const effectiveStatus =
-    serverStatus === 'delivered'
-      ? 'delivered'
-      : simProgress !== null
-      ? simProgress >= 1
-        ? 'delivered'
-        : simProgress < 0.2
-        ? 'packing'
-        : 'dispatched'
-      : serverStatus;
 
   const homeIcon = createCustomMarker(homeMarkerHtml, [36, 36], [18, 18]);
   const hubIcon = createCustomMarker(hubMarkerHtml, [34, 34], [17, 17]);
   const riderIcon = createCustomMarker(riderMarkerHtml, [42, 42], [21, 21]);
 
   const statusSteps = ['pending', 'packing', 'dispatched', 'delivered'];
-  const activeStep = Math.max(0, statusSteps.indexOf(effectiveStatus));
+  const activeStep = Math.max(0, statusSteps.indexOf(serverStatus));
 
   const headline =
-    effectiveStatus === 'delivered'
+    serverStatus === 'delivered'
       ? 'Delivered at your doorstep!'
-      : effectiveStatus === 'dispatched'
-      ? etaMins <= 1
-        ? 'Rider is outside your location!'
-        : `Arriving in ${etaMins} mins`
-      : effectiveStatus === 'packing'
+      : serverStatus === 'dispatched'
+      ? hasLiveDriverGps
+        ? etaMins <= 1
+          ? 'Rider is outside your location!'
+          : `Arriving in ${etaMins} mins`
+        : 'Driver accepted · On the way'
+      : serverStatus === 'packing'
       ? 'Packing fresh harvest at local hub'
-      : 'Order placed · Assigning rider';
+      : 'Order placed · Waiting for driver to accept';
 
   return (
     <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-[99999] flex items-center justify-center p-4">
@@ -250,17 +199,14 @@ export default function LiveDeliveryMap({ order, isOpen, onClose, onOrderDeliver
               />
               <FitRouteBounds hub={[hubLat, hubLon]} dest={[destLat, destLon]} />
 
-              {/* Completed route (solid green) */}
-              {progress > 0 && (
+              {/* Route Polyline */}
+              {serverStatus === 'delivered' ? (
                 <Polyline
-                  positions={[[hubLat, hubLon], [riderLat, riderLon]]}
+                  positions={[[hubLat, hubLon], [destLat, destLon]]}
                   color="#22c55e"
                   weight={4}
                 />
-              )}
-
-              {/* Remaining route (dashed blue) */}
-              {progress < 1 && (
+              ) : (
                 <Polyline
                   positions={[[riderLat, riderLon], [destLat, destLon]]}
                   color="#3b82f6"
@@ -279,19 +225,23 @@ export default function LiveDeliveryMap({ order, isOpen, onClose, onOrderDeliver
                 </Popup>
               </Marker>
 
-              {/* Moving Delivery Rider */}
-              <Marker position={[riderLat, riderLon]} icon={riderIcon}>
-                <Popup>
-                  <div className="text-xs font-sans">
-                    <b className="text-gray-900">🛵 {tracking.rider_name || 'Delivery Partner'}</b>
-                    <p className="text-[11px] text-gray-600 m-0">
-                      {effectiveStatus === 'delivered'
-                        ? 'Order delivered!'
-                        : `${remainingKm < 1 ? `${Math.round(remainingKm * 1000)} m` : `${remainingKm} km`} away`}
-                    </p>
-                  </div>
-                </Popup>
-              </Marker>
+              {/* Direct Delivery Driver Location (shown after driver accepts) */}
+              {driverAccepted && (
+                <Marker position={[riderLat, riderLon]} icon={riderIcon}>
+                  <Popup>
+                    <div className="text-xs font-sans">
+                      <b className="text-gray-900">🛵 {tracking.rider_name || 'Delivery Partner'}</b>
+                      <p className="text-[11px] text-gray-600 m-0">
+                        {serverStatus === 'delivered'
+                          ? 'Order delivered!'
+                          : hasLiveDriverGps
+                          ? `${remainingKm < 1 ? `${Math.round(remainingKm * 1000)} m` : `${remainingKm} km`} away`
+                          : 'Accepted · En route from hub'}
+                      </p>
+                    </div>
+                  </Popup>
+                </Marker>
+              )}
 
               {/* Consumer Destination */}
               <Marker position={[destLat, destLon]} icon={homeIcon}>
@@ -306,35 +256,30 @@ export default function LiveDeliveryMap({ order, isOpen, onClose, onOrderDeliver
 
             {/* Floating Live Distance & ETA Overlay */}
             <div className="absolute bottom-3 left-3 right-3 z-[400] flex flex-wrap items-center justify-between gap-2 pointer-events-none">
-              <div className="px-3.5 py-2 rounded-xl bg-slate-950/90 border border-white/15 backdrop-blur-md text-xs font-bold text-white flex items-center gap-2 shadow-xl pointer-events-auto">
+              <div className="px-3.5 py-2 rounded-xl bg-slate-950/90 border border-white/15 text-xs font-bold text-white flex items-center gap-2 shadow-xl pointer-events-auto">
                 <Navigation className="w-3.5 h-3.5 text-yellow-400" />
-                {effectiveStatus === 'delivered' ? (
+                {serverStatus === 'delivered' ? (
                   <span className="text-green-400">Arrived at Doorstep</span>
-                ) : (
+                ) : !driverAccepted ? (
+                  <span className="text-slate-300">
+                    {remainingKm} km route · Waiting for driver acceptance
+                  </span>
+                ) : hasLiveDriverGps ? (
                   <span>
-                    {hasLiveDriverGps && (
-                      <span className="text-emerald-400 mr-1.5">● LIVE GPS ·</span>
-                    )}
+                    <span className="text-emerald-400 mr-1.5">● LIVE GPS ·</span>
                     {remainingKm < 1 ? `${Math.max(50, Math.round(remainingKm * 1000))} m` : `${remainingKm} km`} away ·{' '}
                     <span className="text-green-400">{etaMins} min ETA</span>
                   </span>
+                ) : (
+                  <span className="text-blue-300">
+                    Driver accepted · Waiting for live GPS signal
+                  </span>
                 )}
               </div>
-
-              {effectiveStatus !== 'delivered' && simProgress === null && !hasLiveDriverGps && (
-                <button
-                  type="button"
-                  onClick={() => setSimProgress(0.05)}
-                  title="Simulate live rider approach"
-                  className="pointer-events-auto px-3 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 text-slate-200 border border-white/15 text-[10px] font-bold flex items-center gap-1.5 shadow-xl transition-all"
-                >
-                  <Play className="w-3 h-3 text-yellow-400 fill-current" /> Live Demo
-                </button>
-              )}
             </div>
           </div>
 
-          {/* Delivery Partner Card (Blinkit Style) */}
+          {/* Delivery Partner Card */}
           <div className="p-4 rounded-2xl bg-white/5 border border-white/10 flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3.5">
               <div className="w-12 h-12 rounded-2xl bg-yellow-400/15 border border-yellow-400/30 flex items-center justify-center text-2xl">
@@ -342,13 +287,19 @@ export default function LiveDeliveryMap({ order, isOpen, onClose, onOrderDeliver
               </div>
               <div>
                 <div className="flex items-center gap-2">
-                  <h4 className="font-black text-white text-sm">{tracking.rider_name || 'Ravi Kumar'}</h4>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-green-500/15 text-green-400 font-bold flex items-center gap-0.5">
-                    <Star className="w-2.5 h-2.5 fill-current" /> {tracking.rider_rating || 4.9}
-                  </span>
+                  <h4 className="font-black text-white text-sm">
+                    {driverAccepted ? (tracking.rider_name || 'Assigned Delivery Partner') : 'Assigning Delivery Partner...'}
+                  </h4>
+                  {driverAccepted && (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-green-500/15 text-green-400 font-bold flex items-center gap-0.5">
+                      <Star className="w-2.5 h-2.5 fill-current" /> {tracking.rider_rating || 4.9}
+                    </span>
+                  )}
                 </div>
                 <p className="text-[11px] text-slate-400 mt-0.5">
-                  AgriSmart Delivery Partner · Vehicle <b className="text-slate-200">{tracking.rider_vehicle || 'AP-07-AG-4821'}</b>
+                  {driverAccepted
+                    ? <>AgriSmart Delivery Partner · Vehicle <b className="text-slate-200">{tracking.rider_vehicle || 'AP-07-AG'}</b></>
+                    : 'Live rider location appears automatically once a driver accepts pickup'}
                 </p>
               </div>
             </div>

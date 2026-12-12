@@ -5,7 +5,7 @@ import { getVegTelugu } from '../utils/telugu';
 import {
   Search, MapPin, TrendingUp, Loader2,
   ShoppingCart, Trash2, Plus, Minus, Package, Truck, X,
-  CreditCard, Banknote, ClipboardList, CheckCircle2, Clock, PackageCheck, Navigation, Zap, RotateCcw, XCircle
+  CreditCard, Banknote, ClipboardList, CheckCircle2, Clock, PackageCheck, Navigation, RotateCcw, XCircle
 } from 'lucide-react';
 
 const LiveDeliveryMap = lazy(() => import('../components/LiveDeliveryMap'));
@@ -190,23 +190,6 @@ export default function HomePage() {
       console.error("Failed to fetch orders:", err);
     } finally {
       setLoadingOrders(false);
-    }
-  };
-
-  const handleCompleteOrder = async (orderId: string) => {
-    setTrackedOrder((prev: any) => (prev && prev.id === orderId ? { ...prev, status: 'delivered' } : prev));
-    setConsumerOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, status: 'delivered' } : o)));
-    try {
-      const res = await api.put(`/farmer/consumer-orders/${encodeURIComponent(orderId)}/complete`, {
-        user_id: currentUserId || 'guest',
-      });
-      if (res.data.success && res.data.order) {
-        setTrackedOrder((prev: any) => (prev && prev.id === orderId ? res.data.order : prev));
-        setConsumerOrders((prev) => prev.map((o) => (o.id === orderId ? res.data.order : o)));
-        toast.success(`Order ${orderId} delivered!`);
-      }
-    } catch (err) {
-      console.error('Failed to mark order delivered:', err);
     }
   };
 
@@ -773,11 +756,6 @@ export default function HomePage() {
                   )}
                 </div>
               </div>
-              {/* Quick Delivery Promise Note */}
-              <div className="mt-4 p-3 rounded-xl bg-green-500/10 border border-green-500/20 text-[11px] text-green-300 flex items-center gap-2">
-                <Zap className="w-4 h-4 text-yellow-400 shrink-0" />
-                <span>Orders include live 🛵 rider tracking on map after checkout.</span>
-              </div>
             </div>
           </div>
 
@@ -1114,7 +1092,6 @@ export default function HomePage() {
           order={trackedOrder}
           isOpen={!!trackedOrder}
           onClose={() => setTrackedOrder(null)}
-          onOrderDelivered={handleCompleteOrder}
         />
       </Suspense>
 
