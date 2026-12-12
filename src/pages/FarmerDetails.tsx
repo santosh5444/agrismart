@@ -25,7 +25,6 @@ export default function FarmerDetails() {
   const [predictedPrice, setPredictedPrice] = useState<number | null>(null);
   const [procurementPrice, setProcurementPrice] = useState<number | null>(null);
   const [checkingPrice, setCheckingPrice] = useState(false);
-  const [priceError, setPriceError] = useState<string | null>(null);
   const [location, setLocation] = useState<{ lat: number; lon: number } | null>(() => {
     try {
       const saved = localStorage.getItem('agrismart_farmer_loc');
@@ -199,15 +198,6 @@ export default function FarmerDetails() {
     fetchPrediction();
   }, [formData.district, formData.vegetable]);
 
-  useEffect(() => {
-    if (formData.price) {
-      const p = parseFloat(formData.price);
-      if (isNaN(p) || p <= 0) {
-        setPriceError('⚠️ Price must be greater than ₹0/kg');
-      } else { setPriceError(null); }
-    } else { setPriceError(null); }
-  }, [formData.price]);
-
   const detectFarmerGps = (districtPool: any[], silent = false) => {
     if (!navigator.geolocation) return;
     setLocating(true);
@@ -314,18 +304,7 @@ export default function FarmerDetails() {
       toast.error(uiLang === 'te-IN' ? 'దయచేసి సరైన బరువు (కేజీ) నమోదు చేయండి' : uiLang === 'hi-IN' ? 'कृपया सही मात्रा (किलो) दर्ज करें' : 'Please enter a valid quantity in kg');
       return;
     }
-    const rawPriceNum = parseFloat(formData.price || '0');
-    const submitPrice = !isNaN(rawPriceNum) && rawPriceNum > 0
-      ? rawPriceNum
-      : (procurementPrice !== null ? Math.round(procurementPrice) : 0);
-    if (!submitPrice || submitPrice <= 0) {
-      toast.error(uiLang === 'te-IN' ? 'దయచేసి కిలో ధర నమోదు చేయండి' : uiLang === 'hi-IN' ? 'कृपया प्रति किलो दाम दर्ज करें' : 'Please enter your price per kg');
-      return;
-    }
-    if (priceError) {
-      toast.error(priceError);
-      return;
-    }
+    const submitPrice = procurementPrice !== null ? Math.round(procurementPrice) : 0;
     if (!formData.district && effectiveDistrict) {
       setFormData(prev => ({ ...prev, district: effectiveDistrict }));
     }
@@ -959,7 +938,7 @@ export default function FarmerDetails() {
               </div>
             </div>
 
-            <div className="grid md:grid-cols-3 gap-5">
+            <div className="grid md:grid-cols-2 gap-5">
               <div className="space-y-2">
                 <label className="text-sm font-bold flex items-center gap-1.5 text-green-300/80"><MapPin className="w-4" /> {t.pickDistrict}</label>
                 <select value={formData.district} onChange={e => { localStorage.setItem('agrismart_farmer_district', e.target.value); setFormData({...formData, district: e.target.value}); }} style={selectStyle}>
@@ -987,12 +966,7 @@ export default function FarmerDetails() {
                   ))}
                 </div>
               </div>
-              <div className="space-y-2">
-                <label className="text-sm font-bold flex items-center gap-1.5 text-green-300/80"><IndianRupee className="w-4" /> {t.payRateLabel} (₹/kg)</label>
-                <input type="number" step="any" min="1" placeholder="Set ₹/kg price" value={formData.price} onChange={e=>setFormData({...formData, price: e.target.value})} className={`input-dark ${priceError ? 'border-red-500' : ''}`} />
-              </div>
             </div>
-            {priceError && <p className="text-[10px] text-red-400 mt-1">{priceError}</p>}
 
             {/* Auto-Detected GPS Address Pill */}
             <div className="p-3.5 rounded-2xl bg-slate-900/60 border border-white/10 flex flex-wrap items-center justify-between gap-3">
@@ -1030,9 +1004,9 @@ export default function FarmerDetails() {
             {formData.district && formData.vegetable && (
               <div className="p-4 rounded-2xl bg-blue-500/10 border border-blue-500/30 flex flex-wrap justify-between items-center gap-3 text-center">
                 <div className="text-left">
-                  <h4 className="font-bold text-white text-sm">AI Suggested Market Price (Editable)</h4>
+                  <h4 className="font-bold text-white text-sm">AI Predicted Farmer Pay Rate</h4>
                   <p className="text-[10px] text-blue-200/70">
-                    Suggested {formData.district} rate: {procurementPrice !== null ? `₹${Math.round(procurementPrice)}/kg` : '--'} · You can edit your price above anytime
+                    Auto-applied equal rate for {formData.district} based on live market &amp; AI forecast
                   </p>
                 </div>
                 <div className="flex items-center gap-2.5">
@@ -1050,9 +1024,9 @@ export default function FarmerDetails() {
                       const rate = procurementPrice !== null ? Math.round(procurementPrice) : Math.round(predictedPrice || 0);
                       const vName = getVegLocalName(formData.vegetable, uiLang);
                       speakText(
-                        uiLang === 'te-IN' ? `${vName} మార్కెట్ అంచనా ధర కిలో ${rate} రూపాయలు.`
-                        : uiLang === 'hi-IN' ? `${vName} का अनुमानित बाजार दाम ${rate} रुपये प्रति किलो है।`
-                        : `${formData.vegetable} suggested market rate is ${rate} rupees per kg.`,
+                        uiLang === 'te-IN' ? `${vName} నేటి ఏఐ రైతు ధర కిలో ${rate} రూపాయలు.`
+                        : uiLang === 'hi-IN' ? `${vName} का आज का एआई किसान दाम ${rate} रुपये प्रति किलो है।`
+                        : `${formData.vegetable} today's AI farmer pay rate is ${rate} rupees per kg.`,
                         uiLang
                       );
                     }}
@@ -1072,7 +1046,7 @@ export default function FarmerDetails() {
               </div>
             )}
 
-            <button type="submit" disabled={loading || !!priceError} className="w-full py-4 rounded-2xl font-black text-base text-white bg-green-600 hover:bg-green-500 shadow-xl shadow-green-600/20 disabled:opacity-50 flex items-center justify-center gap-2">{loading ? <Loader2 className="animate-spin" /> : <Plus />} {t.listButton}</button>
+            <button type="submit" disabled={loading} className="w-full py-4 rounded-2xl font-black text-base text-white bg-green-600 hover:bg-green-500 shadow-xl shadow-green-600/20 disabled:opacity-50 flex items-center justify-center gap-2">{loading ? <Loader2 className="animate-spin" /> : <Plus />} {t.listButton}</button>
           </form>
         </div>
 
@@ -1109,7 +1083,7 @@ export default function FarmerDetails() {
                     >
                       <Volume2 className="w-3.5 h-3.5" />
                     </button>
-                    <div className="flex border border-green-500/30 rounded-full overflow-hidden text-[10px] font-bold"><span className="px-3 py-1 bg-green-500/10 text-green-300">₹{c.price}/kg</span><button type="button" onClick={()=>handleUpdate(c.id, {price: Number(c.price || 1)+1})} className="px-2 bg-green-500/20 hover:bg-green-500/35" title="Increase price ₹1">+</button><button type="button" onClick={()=>handleUpdate(c.id, {price: Math.max(1, Number(c.price || 1)-1)})} className="px-2 bg-green-500/20 hover:bg-green-500/35" title="Decrease price ₹1">-</button></div>
+                    <div className="flex items-center px-3 py-1 rounded-full bg-green-500/10 border border-green-500/25 text-[10px] font-bold text-green-300">Paid: ₹{c.price}/kg · AI Hub Rate</div>
                     <div className="flex border border-green-500/30 rounded-full overflow-hidden text-[10px] font-bold"><span className="px-3 py-1 bg-green-500/10 text-green-400">{c.quantity}kg</span><button type="button" onClick={()=>handleUpdate(c.id, {quantity: Number(c.quantity || 1)+1})} className="px-2 bg-green-500/20">+</button><button type="button" onClick={()=>handleUpdate(c.id, {quantity: Math.max(1, Number(c.quantity || 1)-1)})} className="px-2 bg-green-500/20">-</button></div>
                   </div>
                   <div className="flex items-center gap-3">

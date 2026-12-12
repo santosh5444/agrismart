@@ -242,6 +242,65 @@ class PredictRequest(BaseModel):
 _prediction_cache = {}
 _recommendations_cache = {}
 
+def _compute_ai_procurement_price(vegetable: str, district: str, latest_price: float, pred_price: Optional[float]) -> float:
+    base_latest = float(_get_procurement_price(vegetable, district) or max(1.0, round(latest_price)))
+    if pred_price is not None and pred_price > 0:
+        blended = round((base_latest + float(pred_price)) / 2.0)
+        return float(max(1, blended))
+    return float(max(1, round(base_latest)))
+
+
+def get_ai_procurement_price(vegetable: str, district: str = "") -> Optional[float]:
+    """Return consistent equal daily farmer pay rate anchored to latest market + current ML prediction."""
+    veg = str(vegetable or "").strip()
+    dist = str(district or "").strip()
+    if not veg:
+        return None
+
+    import datetime
+    now = datetime.date.today()
+    month = now.month
+    year = now.year
+    cache_key = (veg.lower(), dist.lower(), month, year)
+
+    vegs_df = _state.get("vegs_df")
+    base_latest = _get_procurement_price(veg, dist)
+    latest_price = float(base_latest) if base_latest is not None else 35.0
+    avg_yield, avg_area = 20.0, 2000.0
+
+    if vegs_df is not None:
+        mask = vegs_df["vegetable"].str.lower() == veg.lower()
+        if dist:
+            d_mask = mask & (vegs_df["district"].str.lower() == dist.lower())
+            row = vegs_df[d_mask]
+            if row.empty:
+                row = vegs_df[mask]
+        else:
+            row = vegs_df[mask]
+        if not row.empty:
+            avg_yield = float(row["avg_yield"].iloc[0])
+            avg_area = float(row["avg_area"].iloc[0])
+            if "latest_price" in row.columns:
+                latest_price = float(row["latest_price"].mean())
+            elif "avg_price" in row.columns:
+                latest_price = float(row["avg_price"].mean())
+
+    pred_price = None
+    if cache_key in _prediction_cache:
+        pred_price = _prediction_cache[cache_key].get("predicted_price")
+    else:
+        model = _state.get("model")
+        encoders = _state.get("encoders")
+        predict_fn = _state.get("predict_price")
+        if model is not None and encoders is not None and predict_fn is not None:
+            try:
+                pred_price = float(predict_fn(model, encoders, veg, dist or "Guntur", month, year, avg_yield, avg_area))
+            except Exception:
+                pred_price = None
+
+    return _compute_ai_procurement_price(veg, dist, latest_price, pred_price)
+
+
 @router.post("/predict-price")
 def predict_price_api(req: PredictRequest):
     import datetime
@@ -264,12 +323,12 @@ def predict_price_api(req: PredictRequest):
     avg_area = float(row["avg_area"].iloc[0]) if not row.empty else 2000.0
     latest_price = round(float(row["latest_price"].iloc[0]), 2) if (not row.empty and "latest_price" in row.columns) else round(float(row["avg_price"].iloc[0]), 2) if not row.empty else 35.0
     latest_date = str(row["latest_date"].iloc[0])[:10] if (not row.empty and "latest_date" in row.columns) else now.isoformat()
-    proc_price = float(_get_procurement_price(vegetable, district) or max(1, round(latest_price)))
-    hub_price = float(_get_hub_price(vegetable, district) or _compute_hub_price(proc_price))
 
     cache_key = (vegetable.strip().lower(), district.strip().lower(), month, year)
     if cache_key in _prediction_cache:
         cached = _prediction_cache[cache_key]
+        proc_price = _compute_ai_procurement_price(vegetable, district, latest_price, cached["predicted_price"])
+        hub_price = float(_compute_hub_price(proc_price))
         return {
             "success": True,
             "predicted_price": cached["predicted_price"],
@@ -285,6 +344,8 @@ def predict_price_api(req: PredictRequest):
     model = _state.get("model")
     encoders = _state.get("encoders")
     if model is None or encoders is None:
+        proc_price = _compute_ai_procurement_price(vegetable, district, latest_price, None)
+        hub_price = float(_compute_hub_price(proc_price))
         return {
             "success": True,
             "predicted_price": latest_price,
@@ -304,6 +365,8 @@ def predict_price_api(req: PredictRequest):
         model, encoders, vegetable, district, next_month, next_year, avg_yield, avg_area
     )
     _prediction_cache[cache_key] = {"predicted_price": price, "next_month_price": next_price}
+    proc_price = _compute_ai_procurement_price(vegetable, district, latest_price, price)
+    hub_price = float(_compute_hub_price(proc_price))
     return {
         "success": True,
         "predicted_price": price,
@@ -483,7 +546,10 @@ def get_vegetables(
     filtered = []
     for p in pools.values():
         total_qty = round(p["total_qty"], 1)
-        if total_qty > 0:
+        ai_proc = get_ai_procurement_price(p["vegetable"], p["district"])
+        if ai_proc is not None:
+            avg_price = float(_compute_hub_price(ai_proc))
+        elif total_qty > 0:
             avg_price = float(_compute_hub_price(p["weighted_sum"] / total_qty))
         else:
             avg_price = float(_compute_hub_price(sum(p["fallback_prices"]) / max(1, len(p["fallback_prices"]))))
