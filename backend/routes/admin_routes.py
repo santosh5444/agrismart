@@ -6,10 +6,10 @@ from pydantic import BaseModel
 
 try:
     from ..db_helper import db_load
-    from ..auth import create_token, decode_token, driver_signup, list_drivers, delete_driver
+    from ..auth import create_token, decode_token, driver_signup, list_drivers, delete_driver, set_driver_status
 except ImportError:
     from db_helper import db_load
-    from auth import create_token, decode_token, driver_signup, list_drivers, delete_driver
+    from auth import create_token, decode_token, driver_signup, list_drivers, delete_driver, set_driver_status
 
 router = APIRouter(prefix="/api/admin")
 
@@ -186,6 +186,7 @@ def admin_overview(authorization: Optional[str] = Header(None)):
     active_batches = sum(1 for c in crops if float(c.get("quantity", 0) or 0) > 0)
 
     drivers = list_drivers()
+    pending_drivers = sum(1 for d in drivers if d.get("status") == "pending")
     return {
         "success": True,
         "summary": {
@@ -204,6 +205,7 @@ def admin_overview(authorization: Optional[str] = Header(None)):
             "registered_farmers": len(users.get("farmers", {})),
             "registered_consumers": len(users.get("consumers", {})),
             "registered_drivers": len(drivers),
+            "pending_drivers": pending_drivers,
         },
         "farmer_settlements": farmer_settlements,
         "district_stats": district_stats,
@@ -220,6 +222,10 @@ class AdminCreateDriverRequest(BaseModel):
     district: str = "Guntur"
 
 
+class AdminDriverStatusRequest(BaseModel):
+    status: str
+
+
 @router.post("/drivers")
 def admin_create_driver(req: AdminCreateDriverRequest, authorization: Optional[str] = Header(None)):
     if not _verify_admin(authorization):
@@ -230,10 +236,21 @@ def admin_create_driver(req: AdminCreateDriverRequest, authorization: Optional[s
         password=req.password,
         vehicle=req.vehicle,
         district=req.district,
+        status="approved",
     )
     if "error" in res:
         return {"success": False, "message": res["error"]}
     return {"success": True, "driver": res}
+
+
+@router.put("/drivers/{driver_id}/status")
+def admin_update_driver_status(driver_id: str, req: AdminDriverStatusRequest, authorization: Optional[str] = Header(None)):
+    if not _verify_admin(authorization):
+        return {"success": False, "message": "Unauthorized admin access"}
+    updated = set_driver_status(driver_id, req.status.strip().lower())
+    if not updated:
+        return {"success": False, "message": "Driver not found or invalid status"}
+    return {"success": True, "driver": updated}
 
 
 @router.delete("/drivers/{driver_id}")

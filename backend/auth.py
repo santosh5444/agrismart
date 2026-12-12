@@ -221,13 +221,14 @@ def consumer_login(identifier: str, password: str) -> dict:
 
 # ── Delivery Driver Auth ──────────────────────────────────────────────────
 
-def driver_signup(name: str, mobile: str, password: str, vehicle: str = "", district: str = "Guntur", email: str = "") -> dict:
+def driver_signup(name: str, mobile: str, password: str, vehicle: str = "", district: str = "Guntur", email: str = "", status: str = "pending") -> dict:
     email_clean = _norm_email(email)
     mobile_clean = (mobile or "").strip()
     mobile_digits = _mobile_digits(mobile_clean)
     name_clean = (name or "").strip() or "Delivery Partner"
     vehicle_clean = (vehicle or "").strip().upper() or "AP-07-AG-NEW"
     dist_clean = (district or "").strip() or "Guntur"
+    initial_status = status if status in ("pending", "approved", "rejected") else "pending"
 
     if not mobile_clean and not email_clean:
         return {"error": "Mobile Number or Email is required"}
@@ -253,10 +254,24 @@ def driver_signup(name: str, mobile: str, password: str, vehicle: str = "", dist
             "mobile": mobile_clean,
             "vehicle": vehicle_clean,
             "district": dist_clean,
+            "status": initial_status,
             "password": hash_password(password),
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
         _save_users(store)
+
+    if initial_status != "approved":
+        return {
+            "id": uid,
+            "driver_id": uid,
+            "pending": True,
+            "status": initial_status,
+            "name": name_clean,
+            "email": email_clean,
+            "mobile": mobile_clean,
+            "vehicle": vehicle_clean,
+            "district": dist_clean,
+        }
 
     token = create_token({
         "sub": uid,
@@ -270,6 +285,7 @@ def driver_signup(name: str, mobile: str, password: str, vehicle: str = "", dist
         "id": uid,
         "driver_id": uid,
         "token": token,
+        "status": "approved",
         "name": name_clean,
         "email": email_clean,
         "mobile": mobile_clean,
@@ -284,6 +300,12 @@ def driver_login(identifier: str, password: str) -> dict:
         return {"error": "Driver account not found"}
     if not verify_password(password, str(user.get("password", ""))):
         return {"error": "Incorrect password"}
+
+    drv_status = str(user.get("status") or "approved").lower()
+    if drv_status == "pending":
+        return {"error": "Your driver account is pending AgriSmart Hub Admin approval.", "pending": True}
+    if drv_status == "rejected":
+        return {"error": "Your driver application was declined by AgriSmart Admin."}
 
     uid = str(user.get("id", ""))
     uname = str(user.get("name", "Delivery Partner"))
@@ -303,12 +325,39 @@ def driver_login(identifier: str, password: str) -> dict:
     return {
         "token": token,
         "driver_id": uid,
+        "status": "approved",
         "name": uname,
         "mobile": umob,
         "email": uemail,
         "vehicle": uveh,
         "district": udist,
     }
+
+def is_driver_approved(driver_id: str) -> bool:
+    store = _load_users()
+    for u in store.get("drivers", {}).values():
+        if str(u.get("id", "")) == str(driver_id):
+            return str(u.get("status") or "approved").lower() == "approved"
+    return False
+
+def set_driver_status(driver_id: str, next_status: str) -> Optional[dict]:
+    if next_status not in ("approved", "rejected", "pending"):
+        return None
+    with _auth_lock:
+        store = _load_users()
+        for k, u in store.get("drivers", {}).items():
+            if str(u.get("id", "")) == str(driver_id):
+                u["status"] = next_status
+                _save_users(store)
+                return {
+                    "id": str(u.get("id", "")),
+                    "name": str(u.get("name", "")),
+                    "mobile": str(u.get("mobile", "")),
+                    "vehicle": str(u.get("vehicle", "")),
+                    "district": str(u.get("district", "")),
+                    "status": next_status,
+                }
+    return None
 
 def list_drivers() -> list:
     store = _load_users()
@@ -323,8 +372,11 @@ def list_drivers() -> list:
             "email": str(u.get("email", "")),
             "vehicle": str(u.get("vehicle", "")),
             "district": str(u.get("district", "")),
+            "status": str(u.get("status") or "approved").lower(),
             "created_at": str(u.get("created_at", "")),
         })
+    order_rank = {"pending": 0, "approved": 1, "rejected": 2}
+    out.sort(key=lambda x: (order_rank.get(x["status"], 3), x["created_at"]))
     return out
 
 def delete_driver(driver_id: str) -> bool:

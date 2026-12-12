@@ -1,5 +1,3 @@
-import os
-import hmac
 import threading
 from datetime import datetime, timezone
 from typing import Optional
@@ -8,15 +6,14 @@ from pydantic import BaseModel
 
 try:
     from ..db_helper import db_load, db_save
-    from ..auth import driver_signup, driver_login, decode_token
+    from ..auth import driver_signup, driver_login, decode_token, is_driver_approved
 except ImportError:
     from db_helper import db_load, db_save
-    from auth import driver_signup, driver_login, decode_token
+    from auth import driver_signup, driver_login, decode_token, is_driver_approved
 
 router = APIRouter(prefix="/api/driver")
 
 _driver_lock = threading.Lock()
-DEFAULT_DRIVER_INVITE_CODE = "agrismart-driver-2026"
 
 
 class DriverSignupRequest(BaseModel):
@@ -26,7 +23,6 @@ class DriverSignupRequest(BaseModel):
     vehicle: str = ""
     district: str = "Guntur"
     email: str = ""
-    invite_code: str = ""
 
 
 class DriverLoginRequest(BaseModel):
@@ -49,18 +45,13 @@ def _verify_driver(authorization: Optional[str]) -> Optional[dict]:
         return None
     token = authorization.replace("Bearer ", "").strip()
     decoded = decode_token(token)
-    if decoded and decoded.get("role") == "driver":
+    if decoded and decoded.get("role") == "driver" and is_driver_approved(str(decoded.get("sub", ""))):
         return decoded
     return None
 
 
 @router.post("/signup")
 def api_driver_signup(req: DriverSignupRequest):
-    expected_code = (os.environ.get("DRIVER_INVITE_CODE") or DEFAULT_DRIVER_INVITE_CODE).strip()
-    supplied_code = (req.invite_code or "").strip()
-    if not supplied_code or not hmac.compare_digest(supplied_code, expected_code):
-        return {"success": False, "message": "Invalid Driver Invite Code. Ask your AgriSmart Hub Admin."}
-
     res = driver_signup(
         name=req.name,
         mobile=req.mobile,
@@ -68,10 +59,15 @@ def api_driver_signup(req: DriverSignupRequest):
         vehicle=req.vehicle,
         district=req.district,
         email=req.email,
+        status="pending",
     )
     if "error" in res:
         return {"success": False, "message": res["error"]}
-    return {"success": True, **res}
+    return {
+        "success": True,
+        "message": "Driver registration submitted! Waiting for AgriSmart Hub Admin approval.",
+        **res,
+    }
 
 
 @router.post("/login")

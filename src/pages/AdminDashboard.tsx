@@ -172,6 +172,24 @@ export default function AdminDashboard() {
     }
   };
 
+  const handleDriverStatus = async (driverId: string, status: 'approved' | 'rejected') => {
+    try {
+      const res = await api.put(
+        `/admin/drivers/${encodeURIComponent(driverId)}/status`,
+        { status },
+        { headers: { Authorization: `Bearer ${adminToken}` } }
+      );
+      if (res.data.success) {
+        toast.success(status === 'approved' ? 'Driver approved!' : 'Driver declined');
+        fetchOverview();
+      } else {
+        toast.error(res.data.message || 'Could not update status');
+      }
+    } catch {
+      toast.error('Failed to update driver status');
+    }
+  };
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 pb-24 space-y-6">
       <Toaster position="top-center" toastOptions={{ style: { background: '#1e293b', color: '#fff' } }} />
@@ -257,7 +275,10 @@ export default function AdminDashboard() {
           { id: 'orders', label: `Recent Orders (${recentOrders.length})` },
           { id: 'farmers', label: `Farmer Settlements (${farmerSettlements.length})` },
           { id: 'districts', label: `District Hubs (${districtStats.length})` },
-          { id: 'drivers', label: `Drivers (${drivers.length})` },
+          {
+            id: 'drivers',
+            label: `Drivers (${drivers.length})${summary.pending_drivers ? ` · ${summary.pending_drivers} Pending` : ''}`,
+          },
         ].map((tab) => (
           <button
             key={tab.id}
@@ -459,33 +480,64 @@ export default function AdminDashboard() {
               </button>
             </form>
             <p className="text-[11px] text-slate-400">
-              Drivers sign in directly at <code className="text-amber-300">/driver</code> (hidden route — not linked on the homepage). Drivers can also self-register at <code className="text-amber-300">/driver</code> using your Render <code className="text-slate-300">DRIVER_INVITE_CODE</code>.
+              Anyone can apply at <code className="text-amber-300">/driver</code>, and their account stays <b>Pending</b> until you click <b>Accept</b> below (drivers added directly here are approved immediately).
             </p>
           </div>
 
           <div className="rounded-3xl glass border-white/10 overflow-hidden shadow-2xl">
             {drivers.length === 0 ? (
               <div className="p-12 text-center text-sm text-slate-400">
-                No delivery partners registered yet. Add one above or invite drivers to <code className="text-amber-300">/driver</code>.
+                No delivery partners registered yet.
               </div>
             ) : (
               <div className="divide-y divide-white/5">
                 {drivers.map((drv: any) => (
-                  <div key={drv.id} className="p-4 flex items-center justify-between gap-4 hover:bg-white/5">
+                  <div key={drv.id} className="p-4 flex flex-wrap items-center justify-between gap-4 hover:bg-white/5">
                     <div>
-                      <div className="font-bold text-white text-sm">{drv.name}</div>
-                      <div className="text-[11px] text-slate-400">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-white text-sm">{drv.name}</span>
+                        <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${
+                          drv.status === 'pending'
+                            ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                            : drv.status === 'rejected'
+                            ? 'bg-red-500/15 text-red-300 border-red-500/35'
+                            : 'bg-green-500/15 text-green-400 border-green-500/35'
+                        }`}>
+                          {drv.status === 'pending' ? '⏳ Pending Approval' : drv.status === 'rejected' ? 'Rejected' : 'Approved'}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-0.5">
                         📞 {drv.mobile} · 🛵 {drv.vehicle} · 📍 {drv.district}
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteDriver(drv.id)}
-                      className="p-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20"
-                      title="Remove Driver"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    <div className="flex items-center gap-2">
+                      {drv.status !== 'approved' && (
+                        <button
+                          type="button"
+                          onClick={() => handleDriverStatus(drv.id, 'approved')}
+                          className="px-3 py-1.5 rounded-xl bg-green-600 hover:bg-green-500 text-white text-xs font-black transition-all"
+                        >
+                          Accept
+                        </button>
+                      )}
+                      {drv.status === 'pending' && (
+                        <button
+                          type="button"
+                          onClick={() => handleDriverStatus(drv.id, 'rejected')}
+                          className="px-3 py-1.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-500/30 text-xs font-bold transition-all"
+                        >
+                          Reject
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteDriver(drv.id)}
+                        className="p-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20"
+                        title="Remove Driver"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>

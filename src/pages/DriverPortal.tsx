@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import api from '../api';
 import {
   Truck, Navigation, CheckCircle2, MapPin, Phone, PackageCheck,
-  Loader2, LogOut, RefreshCw, Lock, User, Car, ShieldCheck, Radio
+  Loader2, LogOut, RefreshCw, Lock, User, Car, Radio
 } from 'lucide-react';
 import toast, { Toaster } from 'react-hot-toast';
 
@@ -41,8 +41,8 @@ export default function DriverPortal() {
     vehicle: '',
     district: 'Guntur',
     password: '',
-    invite_code: '',
   });
+  const [pendingNotice, setPendingNotice] = useState('');
 
   const [orders, setOrders] = useState<any[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
@@ -143,6 +143,7 @@ export default function DriverPortal() {
     e.preventDefault();
     setAuthLoading(true);
     setAuthError('');
+    setPendingNotice('');
     try {
       const endpoint = isLogin ? '/driver/login' : '/driver/signup';
       const payload = isLogin
@@ -154,10 +155,13 @@ export default function DriverPortal() {
             vehicle: formData.vehicle.trim(),
             district: formData.district,
             password: formData.password,
-            invite_code: formData.invite_code.trim(),
           };
       const res = await api.post(endpoint, payload);
-      if (res.data.success && res.data.token) {
+      if (res.data.success && res.data.pending) {
+        setPendingNotice(res.data.message || 'Registration submitted! Waiting for AgriSmart Admin approval before you can sign in.');
+        setIsLogin(true);
+        setFormData((prev) => ({ ...prev, password: '' }));
+      } else if (res.data.success && res.data.token) {
         const prof: DriverProfile = {
           driver_id: res.data.driver_id || res.data.id,
           name: res.data.name || formData.name || 'Delivery Partner',
@@ -169,7 +173,7 @@ export default function DriverPortal() {
         sessionStorage.setItem('agrismart_driver_profile', JSON.stringify(prof));
         setDriverToken(res.data.token);
         setDriverProfile(prof);
-        toast.success(isLogin ? 'Signed in as Delivery Partner!' : 'Driver account created!');
+        toast.success('Signed in as Delivery Partner!');
       } else {
         setAuthError(res.data.message || 'Authentication failed');
       }
@@ -301,6 +305,12 @@ export default function DriverPortal() {
             ))}
           </div>
 
+          {pendingNotice && (
+            <div className="p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/35 text-xs text-amber-200 font-semibold">
+              ⏳ {pendingNotice}
+            </div>
+          )}
+
           {authError && (
             <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/25 text-xs text-red-300 font-semibold">
               {authError}
@@ -370,17 +380,9 @@ export default function DriverPortal() {
             </div>
 
             {!isLogin && (
-              <div className="relative">
-                <ShieldCheck className="w-4 h-4 absolute left-4 top-1/2 -translate-y-1/2 text-amber-400/70" />
-                <input
-                  type="password"
-                  required
-                  placeholder="Hub Invite Code (from Admin)"
-                  value={formData.invite_code}
-                  onChange={(e) => setFormData({ ...formData, invite_code: e.target.value })}
-                  className="input-dark input-with-icon"
-                />
-              </div>
+              <p className="text-[11px] text-amber-300/80 bg-amber-500/10 border border-amber-500/20 rounded-xl p-2.5">
+                New driver accounts require <b>AgriSmart Admin approval</b> before you can access orders.
+              </p>
             )}
 
             <button
