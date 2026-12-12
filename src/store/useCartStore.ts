@@ -13,6 +13,7 @@ export interface CartItem {
   image?: string;
   lat?: number;
   lon?: number;
+  distance_km?: number;
 }
 
 interface CartState {

@@ -15,6 +15,8 @@ try:
         get_hub_price as _get_hub_price,
         get_procurement_price as _get_procurement_price,
         compute_consumer_hub_price as _compute_hub_price,
+        get_district_coords as _get_district_coords,
+        compute_delivery_fee as _compute_delivery_fee,
     )
 except ImportError:
     from db_helper import db_load, db_save
@@ -23,6 +25,8 @@ except ImportError:
         get_hub_price as _get_hub_price,
         get_procurement_price as _get_procurement_price,
         compute_consumer_hub_price as _compute_hub_price,
+        get_district_coords as _get_district_coords,
+        compute_delivery_fee as _compute_delivery_fee,
     )
 
 router = APIRouter(prefix="/api/farmer")
@@ -330,7 +334,7 @@ class OrderStatusUpdateRequest(BaseModel):
     status: str
 
 def _resolve_checkout_allocations(req: CheckoutRequest, crops: list):
-    """Resolve cart items (including pooled AgriSmart area listings) into farmer crop allocations."""
+    """Resolve cart items (local hub first, nearest stocked hub fallback) into farmer crop allocations."""
     crop_map = {str(c.get("id")): c for c in crops}
     available_qty = {str(c.get("id")): float(c.get("quantity", 0)) for c in crops}
     allocations = []
@@ -338,6 +342,13 @@ def _resolve_checkout_allocations(req: CheckoutRequest, crops: list):
     req_dist = (req.consumer_district or "").strip()
     if req_dist.lower() == "all districts":
         req_dist = ""
+
+    ref_lat, ref_lon = (
+        (float(req.consumer_lat), float(req.consumer_lon))
+        if (req.consumer_lat is not None and req.consumer_lon is not None)
+        else _get_district_coords(req_dist)
+    )
+    has_ref = ref_lat is not None and ref_lon is not None
 
     for item in req.items:
         qty_needed = float(item.quantity)
@@ -359,11 +370,7 @@ def _resolve_checkout_allocations(req: CheckoutRequest, crops: list):
             if not target_veg:
                 return None, "Missing vegetable name for pooled item"
 
-            if req.consumer_lat is None or req.consumer_lon is None:
-                if req_dist and target_dist and req_dist.lower() != target_dist.lower():
-                    return None, f"Home delivery only available within same district. {target_veg} pool is in {target_dist}."
-
-            effective_dist = req_dist or target_dist
+            preferred_dist = target_dist or req_dist
             candidates = []
             for c in crops:
                 cid = str(c.get("id"))
@@ -373,41 +380,38 @@ def _resolve_checkout_allocations(req: CheckoutRequest, crops: list):
                 if (c.get("vegetable") or "").strip().lower() != target_veg.lower():
                     continue
 
+                c_dist_name = str(c.get("district") or "").strip()
                 c_lat = c.get("lat")
                 c_lon = c.get("lon")
-                dist = None
-                if req.consumer_lat is not None and req.consumer_lon is not None:
-                    if c_lat is None or c_lon is None:
-                        continue
-                    dist = calculate_distance(req.consumer_lat, req.consumer_lon, c_lat, c_lon)
-                    if dist is None or dist > 10.0:
-                        continue
-                elif effective_dist and c.get("district"):
-                    if effective_dist.lower() != c.get("district").strip().lower():
-                        continue
+                if c_lat is None or c_lon is None:
+                    c_lat, c_lon = _get_district_coords(c_dist_name)
 
-                candidates.append((dist if dist is not None else 0.0, float(c.get("price", item.price_per_kg)), cid, c, avail))
+                dist_km = calculate_distance(ref_lat, ref_lon, c_lat, c_lon) if (has_ref and c_lat is not None and c_lon is not None) else None
+                same_pref = 0 if (preferred_dist and c_dist_name.lower() == preferred_dist.lower()) else 1
+                is_local = 0 if (dist_km is not None and dist_km <= 15.0) or same_pref == 0 else 1
+                candidates.append((is_local, same_pref, dist_km if dist_km is not None else 9999.0, -avail, cid, c, avail))
 
-            pool_avail = sum(cand[4] for cand in candidates)
+            pool_avail = sum(cand[6] for cand in candidates)
             if pool_avail <= 0:
-                return None, f"No local farmer stock available within 10km/district for {target_veg}"
+                return None, f"No stock available across AgriSmart hubs for {target_veg}"
             if pool_avail + 1e-9 < qty_needed:
-                return None, f"Insufficient combined stock for {target_veg} (only {round(pool_avail, 2)} kg available)"
+                return None, f"Insufficient combined stock across hubs for {target_veg} (only {round(pool_avail, 2)} kg available)"
 
-            total_val = sum(float(cand[3].get("price", item.price_per_kg)) * cand[4] for cand in candidates)
-            hub_dist = target_dist or req_dist or (candidates[0][3].get("district", "") if candidates else "")
+            candidates.sort(key=lambda x: (x[0], x[1], round(x[2], 1), x[3], x[4]))
+            hub_dist = str(candidates[0][5].get("district") or preferred_dist or req_dist)
+            total_val = sum(float(cand[5].get("price", item.price_per_kg)) * cand[6] for cand in candidates)
             equal_farmer_rate = _resolve_ai_farmer_rate(target_veg, hub_dist, float(max(1.0, round(total_val / pool_avail))))
             consumer_unit_price = float(_compute_hub_price(equal_farmer_rate))
 
-            candidates.sort(key=lambda x: (round(x[0], 1), -x[4], x[2]))
             remaining = qty_needed
-            for _, _, cid, c, avail in candidates:
+            for _, _, _, _, cid, c, avail in candidates:
                 if remaining <= 1e-9:
                     break
                 take = min(avail, remaining)
                 available_qty[cid] -= take
                 remaining = round(remaining - take, 6)
-                allocations.append((c, round(take, 4), consumer_unit_price, equal_farmer_rate))
+                c_farmer_rate = _resolve_ai_farmer_rate(target_veg, str(c.get("district") or hub_dist), equal_farmer_rate)
+                allocations.append((c, round(take, 4), consumer_unit_price, c_farmer_rate))
         else:
             cid = str(item.product_id)
             c = crop_map.get(cid)
@@ -418,16 +422,6 @@ def _resolve_checkout_allocations(req: CheckoutRequest, crops: list):
             avail = available_qty.get(cid, 0.0)
             if avail + 1e-9 < qty_needed:
                 return None, f"Insufficient stock for {c.get('vegetable', 'item')}"
-
-            c_lat = c.get("lat")
-            c_lon = c.get("lon")
-            if req.consumer_lat is not None and req.consumer_lon is not None and c_lat is not None and c_lon is not None:
-                dist = calculate_distance(req.consumer_lat, req.consumer_lon, c_lat, c_lon)
-                if dist is None or dist > 10.0:
-                    return None, f"Home delivery only available within 10km. {c.get('vegetable')} is {dist if dist is not None else 'unknown'} km away."
-            elif req_dist and c.get("district"):
-                if req_dist.lower() != c.get("district").strip().lower():
-                    return None, f"Home delivery only available within same district. {c.get('vegetable')} is in {c.get('district')}."
 
             available_qty[cid] -= qty_needed
             farmer_unit_price = _resolve_ai_farmer_rate(c.get("vegetable", ""), c.get("district", ""), float(c.get("price") or item.price_per_kg))
@@ -483,8 +477,34 @@ def checkout_confirm(req: CheckoutRequest, authorization: Optional[str] = Header
                 "item_status": "pending",
             })
 
+        first_crop = allocations[0][0]
+        hub_district = str(first_crop.get("district") or req.consumer_district or "Guntur")
+        d_lat, d_lon = _get_district_coords(req.consumer_district or "")
+        dest_lat = float(req.consumer_lat) if req.consumer_lat is not None else float(d_lat if d_lat is not None else (first_crop.get("lat") or 16.3067))
+        dest_lon = float(req.consumer_lon) if req.consumer_lon is not None else float(d_lon if d_lon is not None else (first_crop.get("lon") or 80.4365))
+
+        raw_hub_lat = first_crop.get("lat")
+        raw_hub_lon = first_crop.get("lon")
+        if raw_hub_lat is None or raw_hub_lon is None:
+            raw_hub_lat, raw_hub_lon = _get_district_coords(hub_district)
+        hub_lat = float(raw_hub_lat) if raw_hub_lat is not None else dest_lat + 0.022
+        hub_lon = float(raw_hub_lon) if raw_hub_lon is not None else dest_lon - 0.018
+        if abs(hub_lat - dest_lat) < 0.005 and abs(hub_lon - dest_lon) < 0.005:
+            hub_lat = dest_lat + 0.022
+            hub_lon = dest_lon - 0.018
+
+        max_dist_km = 0.0
+        for c, _, _, _ in allocations:
+            c_lat = c.get("lat")
+            c_lon = c.get("lon")
+            if c_lat is None or c_lon is None:
+                c_lat, c_lon = _get_district_coords(c.get("district", ""))
+            d = calculate_distance(dest_lat, dest_lon, c_lat, c_lon)
+            if d is not None and d > max_dist_km:
+                max_dist_km = d
+
         subtotal = round(subtotal, 2)
-        delivery_fee = 0.0 if subtotal >= 199 else 20.0
+        delivery_fee = _compute_delivery_fee(subtotal, max_dist_km if max_dist_km > 0 else None)
         platform_fee = 5.0
         total_amount = round(subtotal + delivery_fee + platform_fee, 2)
         hub_margin = round((subtotal - total_farmer_payout) + platform_fee, 2)
@@ -492,17 +512,6 @@ def checkout_confirm(req: CheckoutRequest, authorization: Optional[str] = Header
         pay_code = (req.payment_method or "cod").strip().lower()
         payment_method_label = "UPI (Instant)" if pay_code == "upi" else "Cash on Delivery"
         payment_status = "Paid via UPI" if pay_code == "upi" else "Pay on Delivery"
-
-        first_crop = allocations[0][0]
-        dest_lat = float(req.consumer_lat) if req.consumer_lat is not None else float(first_crop.get("lat") or 16.3067)
-        dest_lon = float(req.consumer_lon) if req.consumer_lon is not None else float(first_crop.get("lon") or 80.4365)
-        raw_hub_lat = first_crop.get("lat")
-        raw_hub_lon = first_crop.get("lon")
-        hub_lat = float(raw_hub_lat) if raw_hub_lat is not None else dest_lat + 0.022
-        hub_lon = float(raw_hub_lon) if raw_hub_lon is not None else dest_lon - 0.018
-        if abs(hub_lat - dest_lat) < 0.005 and abs(hub_lon - dest_lon) < 0.005:
-            hub_lat = dest_lat + 0.022
-            hub_lon = dest_lon - 0.018
 
         order_uid = uuid.uuid4().hex[:6].upper()
         rider = RIDER_POOL[sum(ord(ch) for ch in order_uid) % len(RIDER_POOL)]
@@ -515,6 +524,8 @@ def checkout_confirm(req: CheckoutRequest, authorization: Optional[str] = Header
             "consumer_mobile": req.consumer_mobile or "",
             "delivery_address": (req.delivery_address or "").strip() or (req.consumer_district or "Local District"),
             "consumer_district": req.consumer_district or "",
+            "hub_district": hub_district,
+            "distance_km": round(max_dist_km, 1),
             "payment_method": payment_method_label,
             "payment_status": payment_status,
             "subtotal": subtotal,
@@ -527,6 +538,7 @@ def checkout_confirm(req: CheckoutRequest, authorization: Optional[str] = Header
                 "rider_name": rider["name"],
                 "rider_vehicle": rider["vehicle"],
                 "rider_rating": rider["rating"],
+                "hub_district": hub_district,
                 "hub_lat": round(hub_lat, 5),
                 "hub_lon": round(hub_lon, 5),
                 "dest_lat": round(dest_lat, 5),

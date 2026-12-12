@@ -26,6 +26,7 @@ export default function AdminDashboard() {
   const [districtList, setDistrictList] = useState<string[]>([]);
   const [overrideForm, setOverrideForm] = useState({ vegetable: 'Tomato', district: 'All Districts', price: '', note: '' });
   const [savingOverride, setSavingOverride] = useState(false);
+  const [hubFilter, setHubFilter] = useState<string>('All Hubs');
 
   const fetchOverview = async (tokenOverride?: string) => {
     const tok = tokenOverride || adminToken;
@@ -152,6 +153,13 @@ export default function AdminDashboard() {
   const payoutHistory = data?.payout_history || [];
   const driverPayoutHistory = data?.driver_payout_history || [];
   const priceOverrides = data?.price_overrides || [];
+
+  const filteredOrders = hubFilter === 'All Hubs'
+    ? recentOrders
+    : recentOrders.filter((o: any) => o.consumer_district === hubFilter || o.pickup_district === hubFilter);
+  const filteredDrivers = hubFilter === 'All Hubs'
+    ? drivers
+    : drivers.filter((d: any) => d.district === hubFilter);
 
   const handleSettleDriver = async (drv: any) => {
     if (!drv?.balance_due || drv.balance_due <= 0) return;
@@ -342,7 +350,18 @@ export default function AdminDashboard() {
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={hubFilter}
+            onChange={(e) => setHubFilter(e.target.value)}
+            className="px-3 py-2 rounded-xl bg-slate-900/90 border border-white/15 text-xs font-bold text-white outline-none"
+            title="Filter view by Store Hub"
+          >
+            <option value="All Hubs">All {districtList.length || 12} Store Hubs</option>
+            {districtList.map((d) => (
+              <option key={d} value={d}>📍 {d} Hub</option>
+            ))}
+          </select>
           <button
             type="button"
             disabled={retrainingModel}
@@ -418,13 +437,13 @@ export default function AdminDashboard() {
       {/* Tabs */}
       <div className="flex flex-wrap p-1.5 rounded-2xl bg-slate-900/70 border border-white/10 gap-1">
         {[
-          { id: 'orders', label: `Recent Orders (${recentOrders.length})` },
+          { id: 'orders', label: `Recent Orders (${filteredOrders.length})` },
           { id: 'farmers', label: `Farmer Settlements (${farmerSettlements.length})` },
           { id: 'rates', label: `Market Rates (${priceOverrides.length})` },
           { id: 'districts', label: `District Hubs (${districtStats.length})` },
           {
             id: 'drivers',
-            label: `Drivers (${drivers.length})${summary.pending_drivers ? ` · ${summary.pending_drivers} Pending` : ''}`,
+            label: `Drivers (${filteredDrivers.length})${summary.pending_drivers ? ` · ${summary.pending_drivers} Pending` : ''}`,
           },
         ].map((tab) => (
           <button
@@ -450,8 +469,10 @@ export default function AdminDashboard() {
         </div>
       ) : activeTab === 'orders' ? (
         <div className="rounded-3xl glass border-white/10 overflow-hidden shadow-2xl">
-          {recentOrders.length === 0 ? (
-            <div className="p-14 text-center text-sm text-slate-400">No orders placed yet.</div>
+          {filteredOrders.length === 0 ? (
+            <div className="p-14 text-center text-sm text-slate-400">
+              {hubFilter === 'All Hubs' ? 'No orders placed yet.' : `No orders for ${hubFilter} Hub yet.`}
+            </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
@@ -467,12 +488,17 @@ export default function AdminDashboard() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/5">
-                  {recentOrders.map((o: any) => (
+                  {filteredOrders.map((o: any) => (
                     <tr key={o.id} className="hover:bg-white/5 transition-colors">
                       <td className="p-4 font-black text-white whitespace-nowrap">{o.id}</td>
                       <td className="p-4">
                         <div className="font-semibold text-white">{o.consumer_name}</div>
-                        <div className="text-[10px] text-slate-400">📍 {o.consumer_district}</div>
+                        <div className="text-[10px] text-slate-400">
+                          📍 {o.pickup_district && o.pickup_district !== o.consumer_district
+                            ? `${o.pickup_district} Hub → ${o.consumer_district}`
+                            : o.consumer_district}
+                          {typeof o.distance_km === 'number' && o.distance_km > 0 ? ` (${o.distance_km} km)` : ''}
+                        </div>
                       </td>
                       <td className="p-4 text-slate-300 max-w-xs truncate" title={o.items_summary}>
                         {o.items_summary}
@@ -823,13 +849,13 @@ export default function AdminDashboard() {
           </div>
 
           <div className="rounded-3xl glass border-white/10 overflow-hidden shadow-2xl">
-            {drivers.length === 0 ? (
+            {filteredDrivers.length === 0 ? (
               <div className="p-12 text-center text-sm text-slate-400">
-                No delivery partners registered yet.
+                {hubFilter === 'All Hubs' ? 'No delivery partners registered yet.' : `No drivers assigned to ${hubFilter} Hub yet.`}
               </div>
             ) : (
               <div className="divide-y divide-white/5">
-                {drivers.map((drv: any) => (
+                {filteredDrivers.map((drv: any) => (
                   <div key={drv.id} className="p-4 flex flex-wrap items-center justify-between gap-4 hover:bg-white/5">
                     <div>
                       <div className="flex items-center gap-2">

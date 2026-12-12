@@ -14,6 +14,7 @@ try:
         get_hub_price as _get_hub_price,
         get_procurement_price as _get_procurement_price,
         compute_consumer_hub_price as _compute_hub_price,
+        get_district_coords as _get_district_coords,
     )
     from .admin_routes import _verify_admin
 except ImportError:
@@ -23,6 +24,7 @@ except ImportError:
         get_hub_price as _get_hub_price,
         get_procurement_price as _get_procurement_price,
         compute_consumer_hub_price as _compute_hub_price,
+        get_district_coords as _get_district_coords,
     )
     from routes.admin_routes import _verify_admin
 
@@ -510,42 +512,41 @@ def get_vegetables(
         from .farmer_routes import _load_crops
     except ImportError:
         from routes.farmer_routes import _load_crops
-    
-    crops = _load_crops()
-    has_gps = lat is not None and lon is not None
-    pools = {}
 
+    crops = _load_crops()
+    req_dist = (district or "").strip()
+    if req_dist.lower() == "all districts":
+        req_dist = ""
+
+    has_gps = lat is not None and lon is not None
+    ref_lat, ref_lon = (float(lat), float(lon)) if has_gps else _get_district_coords(req_dist)
+    has_ref_coords = ref_lat is not None and ref_lon is not None
+
+    # Build district-level pools for every matching vegetable across all hubs
+    all_pools = {}
     for c in crops:
         veg_name = str(c.get("vegetable", "")).strip()
-        dist_name = str(c.get("district", "")).strip()
+        dist_name = str(c.get("district", "")).strip() or "Guntur"
         if not veg_name:
             continue
 
-        # 1. Filter by name (case-insensitive partial match)
         if name and name.strip():
             if name.strip().lower() not in veg_name.lower():
                 continue
-        
-        # 2. Filter by location (10km delivery radius when GPS locked, else district)
+
         c_lat = c.get("lat")
         c_lon = c.get("lon")
-        dist_km = None
-        if has_gps and c_lat is not None and c_lon is not None:
-            dist_km = calculate_distance(lat, lon, c_lat, c_lon)
-            if dist_km is None or dist_km > 10.0:
-                continue
-        elif has_gps:
-            continue
-        elif district and district.strip():
-            if district.strip().lower() not in dist_name.lower():
-                continue
+        if c_lat is None or c_lon is None:
+            c_lat, c_lon = _get_district_coords(dist_name)
+
+        dist_km = calculate_distance(ref_lat, ref_lon, c_lat, c_lon) if (has_ref_coords and c_lat is not None and c_lon is not None) else None
 
         qty = max(0.0, float(c.get("quantity", 0.0) or 0.0))
         price = float(c.get("price", 0.0) or 0.0)
-        group_key = veg_name.lower() if has_gps else (veg_name.lower(), dist_name.lower())
+        group_key = (veg_name.lower(), dist_name.lower())
 
-        if group_key not in pools:
-            pools[group_key] = {
+        if group_key not in all_pools:
+            all_pools[group_key] = {
                 "vegetable": veg_name,
                 "district": dist_name,
                 "farmer_ids": set(),
@@ -557,7 +558,7 @@ def get_vegetables(
                 "lon": c_lon,
             }
 
-        p = pools[group_key]
+        p = all_pools[group_key]
         if qty > 0:
             if c.get("farmer_id"):
                 p["farmer_ids"].add(str(c.get("farmer_id")))
@@ -567,12 +568,10 @@ def get_vegetables(
 
         if dist_km is not None and dist_km < p["nearest_dist"]:
             p["nearest_dist"] = dist_km
-            p["district"] = dist_name
             p["lat"] = c_lat
             p["lon"] = c_lon
 
-    filtered = []
-    for p in pools.values():
+    def _serialize_pool(p, is_remote_hub: bool):
         total_qty = round(p["total_qty"], 1)
         ai_proc = get_ai_procurement_price(p["vegetable"], p["district"])
         if ai_proc is not None:
@@ -582,9 +581,12 @@ def get_vegetables(
         else:
             avg_price = float(_compute_hub_price(sum(p["fallback_prices"]) / max(1, len(p["fallback_prices"]))))
         farm_count = len(p["farmer_ids"])
-        filtered.append({
+        d_km = round(p["nearest_dist"], 1) if p["nearest_dist"] < 9990 else None
+        return {
             "id": f"pool::{p['district']}::{p['vegetable']}",
             "is_pool": True,
+            "is_remote_hub": is_remote_hub,
+            "distance_km": d_km,
             "farmer_id": "agrismart_pool",
             "farmer_name": f"AgriSmart Hub ({farm_count} Local {'Farm' if farm_count == 1 else 'Farms'})",
             "farm_count": farm_count,
@@ -595,9 +597,53 @@ def get_vegetables(
             "lon": p["lon"],
             "avg_price": avg_price,
             "quantity": total_qty,
-        })
+        }
 
-    filtered.sort(key=lambda x: (0 if x["quantity"] > 0 else 1, x["vegetable"], x["district"]))
+    # Select best pool(s) per vegetable: local hub first, nearest stocked hub fallback if missing locally
+    by_veg = {}
+    for p in all_pools.values():
+        by_veg.setdefault(p["vegetable"].lower(), []).append(p)
+
+    filtered = []
+    for veg_key, candidates in by_veg.items():
+        if has_gps:
+            # Prefer stocked pools; pick closest hub (local <=15km or nearest hub nationwide)
+            stocked = [p for p in candidates if p["total_qty"] > 0]
+            chosen = min(stocked, key=lambda x: x["nearest_dist"]) if stocked else min(candidates, key=lambda x: x["nearest_dist"])
+            is_remote = chosen["nearest_dist"] > 15.0 if chosen["nearest_dist"] < 9990 else False
+            filtered.append(_serialize_pool(chosen, is_remote))
+        elif req_dist:
+            local_matches = [p for p in candidates if req_dist.lower() in p["district"].lower() and p["total_qty"] > 0]
+            if local_matches:
+                for p in local_matches:
+                    filtered.append(_serialize_pool(p, False))
+            else:
+                stocked = [p for p in candidates if p["total_qty"] > 0]
+                if stocked:
+                    chosen = min(stocked, key=lambda x: x["nearest_dist"])
+                    filtered.append(_serialize_pool(chosen, chosen["district"].lower() != req_dist.lower()))
+                else:
+                    local_any = [p for p in candidates if req_dist.lower() in p["district"].lower()]
+                    chosen = local_any[0] if local_any else candidates[0]
+                    filtered.append(_serialize_pool(chosen, chosen["district"].lower() != req_dist.lower()))
+        else:
+            # All Districts view: show one best stocked hub per vegetable (closest if coords known, else highest stock)
+            stocked = [p for p in candidates if p["total_qty"] > 0]
+            if stocked:
+                for p in stocked:
+                    filtered.append(_serialize_pool(p, False))
+            else:
+                filtered.append(_serialize_pool(candidates[0], False))
+
+    filtered.sort(
+        key=lambda x: (
+            0 if x["quantity"] > 0 else 1,
+            1 if x["is_remote_hub"] else 0,
+            x["distance_km"] if x["distance_km"] is not None else 9999.0,
+            x["vegetable"],
+            x["district"],
+        )
+    )
     return {"success": True, "results": filtered}
 
 
