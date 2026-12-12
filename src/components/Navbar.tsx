@@ -43,7 +43,7 @@ export default function Navbar() {
               </div>
               <div
                 className="absolute -top-1 -right-1 w-3 h-3 bg-yellow-400 rounded-full"
-                style={{ boxShadow: '0 0 8px rgba(251,191,36,0.8)', animation: 'pulse 2s ease-in-out infinite' }}
+                style={{ boxShadow: '0 0 8px rgba(251,191,36,0.8)' }}
               />
             </div>
             <div>
@@ -51,12 +51,14 @@ export default function Navbar() {
                 fontFamily: "'Plus Jakarta Sans', sans-serif",
                 textShadow: '0 0 20px rgba(34,197,94,0.3)'
               }}>AgriSmart</span>
-              <div className="hidden sm:flex items-center gap-1">
-                <Zap className="w-2.5 h-2.5 text-yellow-400" />
-                <span className="text-[10px] font-semibold tracking-widest uppercase" style={{ color: 'rgba(134,239,172,0.8)' }}>
-                  {activeRole === 'farmer' || isFarmerRoute ? 'Farmer Seller Portal' : 'AI-Powered Market'}
-                </span>
-              </div>
+              {(activeRole === 'farmer' || isFarmerRoute) && (
+                <div className="hidden sm:flex items-center gap-1">
+                  <Zap className="w-2.5 h-2.5 text-yellow-400" />
+                  <span className="text-[10px] font-semibold tracking-widest uppercase" style={{ color: 'rgba(134,239,172,0.8)' }}>
+                    Farmer Seller Portal
+                  </span>
+                </div>
+              )}
             </div>
           </Link>
 

@@ -974,7 +974,7 @@ export default function HomePage() {
             {safeRecommendations.map((rec, i) => {
               if (!rec) return null;
               return (
-                <div key={i} className="p-5 rounded-2xl glass border-white/5 hover:border-green-500/30 transition-all card-lift">
+                <div key={i} className="p-5 rounded-2xl glass border-white/5 hover:border-green-500/30 transition-colors">
                   <div className="flex justify-between items-start mb-4"><div className="w-12 h-12 rounded-xl bg-green-500/10 border border-green-500/20 flex items-center justify-center text-2xl">{getEmoji(rec.vegetable)}</div><span className="text-[10px] font-bold px-2 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-blue-400 flex items-center gap-1 uppercase"><Star className="w-2.5 h-2.5" /> AI Pick</span></div>
                   <h3 className="font-black text-white mb-1 flex items-baseline gap-1.5">
                     <span>{rec.vegetable}</span>

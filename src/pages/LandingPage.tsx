@@ -43,33 +43,21 @@ export default function LandingPage() {
     <div className="relative min-h-screen flex flex-col items-center justify-start overflow-y-auto overflow-x-hidden px-4 pt-10 pb-16 custom-scrollbar">
 
       {/* ── Background neon orbs ───────────────────── */}
-      <div className="orb orb-green w-[600px] h-[600px] -top-40 -left-40 animate-float-slow" />
-      <div className="orb orb-blue  w-[500px] h-[500px] -bottom-20 -right-20 animate-float" style={{ animationDelay: '2s' }} />
+      <div className="orb orb-green w-[600px] h-[600px] -top-40 -left-40" />
+      <div className="orb orb-blue  w-[500px] h-[500px] -bottom-20 -right-20" />
       <div className="orb orb-purple w-64 h-64 top-1/3 right-1/4" />
       <div className="orb orb-amber w-48 h-48 bottom-1/4 left-1/5" style={{ opacity: 0.12 }} />
-
-      {/* ── Animated lattice / grid decoration ─── */}
-      <div className="absolute inset-0 pointer-events-none z-0" style={{
-        backgroundImage: `
-          linear-gradient(rgba(34,197,94,0.04) 1px, transparent 1px),
-          linear-gradient(90deg, rgba(34,197,94,0.04) 1px, transparent 1px)
-        `,
-        backgroundSize: '60px 60px',
-      }} />
 
       {/* ── Floating vegetable emojis ─────────────── */}
       {VEGGIES.map((veg, i) => (
         <div
           key={i}
-          className="absolute select-none pointer-events-none"
+          className="hidden sm:block absolute select-none pointer-events-none"
           style={{
             top: `${8 + (i * 9) % 75}%`,
             left: `${3 + (i * 11) % 92}%`,
             fontSize: `${1.6 + (i % 3) * 0.5}rem`,
-            animation: `float ${3 + i * 0.4}s ease-in-out infinite`,
-            animationDelay: `${i * 0.5}s`,
-            opacity: 0.3 + (i % 3) * 0.08,
-            filter: `drop-shadow(0 0 8px ${veg.color}80)`,
+            opacity: 0.28 + (i % 3) * 0.06,
             transform: `rotate(${-20 + i * 8}deg)`,
           }}
         >
@@ -200,8 +188,7 @@ export default function LandingPage() {
           style={{
             background: 'linear-gradient(135deg, rgba(37,99,235,0.22) 0%, rgba(16,185,129,0.12) 100%)',
             border: '1.5px solid rgba(59,130,246,0.35)',
-            boxShadow: '0 24px 60px rgba(0,0,0,0.55)',
-            backdropFilter: 'blur(24px)',
+            boxShadow: '0 16px 40px rgba(0,0,0,0.45)',
           }}
         >
           <div className="relative z-10 flex flex-col items-center text-center gap-5 w-full">
