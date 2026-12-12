@@ -24,6 +24,7 @@ export default function FarmerDetails() {
   const [formData, setFormData] = useState({ district: '', vegetable: '', quantity: '', price: '', street: '', city: '', pincode: '' });
   const [predictedPrice, setPredictedPrice] = useState<number | null>(null);
   const [procurementPrice, setProcurementPrice] = useState<number | null>(null);
+  const [overrideActive, setOverrideActive] = useState(false);
   const [checkingPrice, setCheckingPrice] = useState(false);
   const [location, setLocation] = useState<{ lat: number; lon: number } | null>(() => {
     try {
@@ -190,10 +191,11 @@ export default function FarmerDetails() {
             const procRate = res.data.procurement_price ?? Math.max(1, Math.round(res.data.latest_price ?? res.data.predicted_price));
             setPredictedPrice(res.data.predicted_price);
             setProcurementPrice(procRate);
+            setOverrideActive(Boolean(res.data.override_active));
             setFormData(prev => ({ ...prev, price: String(Math.round(procRate)) }));
           }
         } catch {} finally { setCheckingPrice(false); }
-      } else { setPredictedPrice(null); setProcurementPrice(null); }
+      } else { setPredictedPrice(null); setProcurementPrice(null); setOverrideActive(false); }
     };
     fetchPrediction();
   }, [formData.district, formData.vegetable]);
@@ -1004,9 +1006,18 @@ export default function FarmerDetails() {
             {formData.district && formData.vegetable && (
               <div className="p-4 rounded-2xl bg-blue-500/10 border border-blue-500/30 flex flex-wrap justify-between items-center gap-3 text-center">
                 <div className="text-left">
-                  <h4 className="font-bold text-white text-sm">AI Predicted Farmer Pay Rate</h4>
+                  <div className="flex items-center gap-2">
+                    <h4 className="font-bold text-white text-sm">AI Predicted Farmer Pay Rate</h4>
+                    {overrideActive && (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/35 text-[10px] font-black">
+                        ⚡ Live Hub Rate
+                      </span>
+                    )}
+                  </div>
                   <p className="text-[10px] text-blue-200/70">
-                    Auto-applied equal rate for {formData.district} based on live market &amp; AI forecast
+                    {overrideActive
+                      ? `Updated live hub rate for ${formData.district} (spike adjustment active)`
+                      : `Auto-applied equal rate for ${formData.district} based on live market & AI forecast`}
                   </p>
                 </div>
                 <div className="flex items-center gap-2.5">

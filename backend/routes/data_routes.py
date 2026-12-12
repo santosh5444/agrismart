@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 try:
     from ..translation_utils import translate_from_english, translate_to_english
+    from ..db_helper import db_load
     from ..data_loader import (
         get_hub_price as _get_hub_price,
         get_procurement_price as _get_procurement_price,
@@ -17,6 +18,7 @@ try:
     from .admin_routes import _verify_admin
 except ImportError:
     from translation_utils import translate_from_english, translate_to_english
+    from db_helper import db_load
     from data_loader import (
         get_hub_price as _get_hub_price,
         get_procurement_price as _get_procurement_price,
@@ -242,6 +244,24 @@ class PredictRequest(BaseModel):
 _prediction_cache = {}
 _recommendations_cache = {}
 
+def _get_price_override(vegetable: str, district: str = "") -> Optional[float]:
+    veg_k = str(vegetable or "").strip().lower()
+    dist_k = str(district or "").strip().lower()
+    if not veg_k:
+        return None
+    overrides = db_load("price_overrides", {})
+    if not isinstance(overrides, dict) or not overrides:
+        return None
+    if dist_k:
+        exact = overrides.get(f"{veg_k}::{dist_k}")
+        if isinstance(exact, dict) and float(exact.get("price") or 0) > 0:
+            return float(exact["price"])
+    statewide = overrides.get(f"{veg_k}::all")
+    if isinstance(statewide, dict) and float(statewide.get("price") or 0) > 0:
+        return float(statewide["price"])
+    return None
+
+
 def _compute_ai_procurement_price(vegetable: str, district: str, latest_price: float, pred_price: Optional[float]) -> float:
     base_latest = float(_get_procurement_price(vegetable, district) or max(1.0, round(latest_price)))
     if pred_price is not None and pred_price > 0:
@@ -251,11 +271,15 @@ def _compute_ai_procurement_price(vegetable: str, district: str, latest_price: f
 
 
 def get_ai_procurement_price(vegetable: str, district: str = "") -> Optional[float]:
-    """Return consistent equal daily farmer pay rate anchored to latest market + current ML prediction."""
+    """Return consistent equal daily farmer pay rate anchored to Admin override, live market & ML prediction."""
     veg = str(vegetable or "").strip()
     dist = str(district or "").strip()
     if not veg:
         return None
+
+    override_p = _get_price_override(veg, dist)
+    if override_p is not None and override_p > 0:
+        return override_p
 
     import datetime
     now = datetime.date.today()
@@ -324,10 +348,11 @@ def predict_price_api(req: PredictRequest):
     latest_price = round(float(row["latest_price"].iloc[0]), 2) if (not row.empty and "latest_price" in row.columns) else round(float(row["avg_price"].iloc[0]), 2) if not row.empty else 35.0
     latest_date = str(row["latest_date"].iloc[0])[:10] if (not row.empty and "latest_date" in row.columns) else now.isoformat()
 
+    override_p = _get_price_override(vegetable, district)
     cache_key = (vegetable.strip().lower(), district.strip().lower(), month, year)
     if cache_key in _prediction_cache:
         cached = _prediction_cache[cache_key]
-        proc_price = _compute_ai_procurement_price(vegetable, district, latest_price, cached["predicted_price"])
+        proc_price = float(override_p) if override_p is not None else _compute_ai_procurement_price(vegetable, district, latest_price, cached["predicted_price"])
         hub_price = float(_compute_hub_price(proc_price))
         return {
             "success": True,
@@ -336,6 +361,7 @@ def predict_price_api(req: PredictRequest):
             "latest_price": latest_price,
             "procurement_price": proc_price,
             "hub_price": hub_price,
+            "override_active": override_p is not None,
             "as_of_date": latest_date,
             "vegetable": vegetable,
             "district": district,
@@ -344,7 +370,7 @@ def predict_price_api(req: PredictRequest):
     model = _state.get("model")
     encoders = _state.get("encoders")
     if model is None or encoders is None:
-        proc_price = _compute_ai_procurement_price(vegetable, district, latest_price, None)
+        proc_price = float(override_p) if override_p is not None else _compute_ai_procurement_price(vegetable, district, latest_price, None)
         hub_price = float(_compute_hub_price(proc_price))
         return {
             "success": True,
@@ -353,6 +379,7 @@ def predict_price_api(req: PredictRequest):
             "latest_price": latest_price,
             "procurement_price": proc_price,
             "hub_price": hub_price,
+            "override_active": override_p is not None,
             "as_of_date": latest_date,
             "vegetable": vegetable,
             "district": district,
@@ -365,7 +392,7 @@ def predict_price_api(req: PredictRequest):
         model, encoders, vegetable, district, next_month, next_year, avg_yield, avg_area
     )
     _prediction_cache[cache_key] = {"predicted_price": price, "next_month_price": next_price}
-    proc_price = _compute_ai_procurement_price(vegetable, district, latest_price, price)
+    proc_price = float(override_p) if override_p is not None else _compute_ai_procurement_price(vegetable, district, latest_price, price)
     hub_price = float(_compute_hub_price(proc_price))
     return {
         "success": True,
@@ -374,6 +401,7 @@ def predict_price_api(req: PredictRequest):
         "latest_price": latest_price,
         "procurement_price": proc_price,
         "hub_price": hub_price,
+        "override_active": override_p is not None,
         "as_of_date": latest_date,
         "vegetable": vegetable,
         "district": district,

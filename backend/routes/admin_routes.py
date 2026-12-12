@@ -230,6 +230,12 @@ def admin_overview(authorization: Optional[str] = Header(None)):
     drivers = list_drivers()
     pending_drivers = sum(1 for d in drivers if d.get("status") == "pending")
     payout_history = sorted(payouts, key=lambda p: str(p.get("settled_at") or ""), reverse=True)[:30]
+    overrides_raw = db_load("price_overrides", {})
+    price_overrides = sorted(
+        (list(overrides_raw.values()) if isinstance(overrides_raw, dict) else []),
+        key=lambda r: str(r.get("updated_at") or ""),
+        reverse=True,
+    )
     return {
         "success": True,
         "summary": {
@@ -255,10 +261,60 @@ def admin_overview(authorization: Optional[str] = Header(None)):
         },
         "farmer_settlements": farmer_settlements,
         "payout_history": payout_history,
+        "price_overrides": price_overrides,
         "district_stats": district_stats,
         "recent_orders": recent_orders,
         "drivers": drivers,
     }
+
+
+class AdminPriceOverrideRequest(BaseModel):
+    vegetable: str
+    district: str = "All Districts"
+    price: float
+    note: str = ""
+
+
+@router.post("/price-overrides")
+def admin_set_price_override(req: AdminPriceOverrideRequest, authorization: Optional[str] = Header(None)):
+    if not _verify_admin(authorization):
+        return {"success": False, "message": "Unauthorized admin access"}
+    veg = (req.vegetable or "").strip()
+    dist = (req.district or "All Districts").strip() or "All Districts"
+    amt = round(float(req.price or 0), 2)
+    if not veg or amt <= 0:
+        return {"success": False, "message": "Vegetable and positive ₹/kg rate are required"}
+
+    dist_key = "all" if dist.lower() in ("all", "all districts") else dist.lower()
+    key = f"{veg.lower()}::{dist_key}"
+    with _payout_lock:
+        overrides = db_load("price_overrides", {})
+        if not isinstance(overrides, dict):
+            overrides = {}
+        record = {
+            "key": key,
+            "vegetable": veg,
+            "district": "All Districts" if dist_key == "all" else dist,
+            "price": amt,
+            "note": (req.note or "").strip() or "Live Market Spike Adjustment",
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        overrides[key] = record
+        db_save("price_overrides", overrides)
+        return {"success": True, "override": record}
+
+
+@router.delete("/price-overrides/{override_key}")
+def admin_delete_price_override(override_key: str, authorization: Optional[str] = Header(None)):
+    if not _verify_admin(authorization):
+        return {"success": False, "message": "Unauthorized admin access"}
+    with _payout_lock:
+        overrides = db_load("price_overrides", {})
+        if not isinstance(overrides, dict) or override_key not in overrides:
+            return {"success": False, "message": "Price override not found"}
+        overrides.pop(override_key, None)
+        db_save("price_overrides", overrides)
+        return {"success": True}
 
 
 class AdminSettlementRequest(BaseModel):

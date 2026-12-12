@@ -16,11 +16,15 @@ export default function AdminDashboard() {
 
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<any>(null);
-  const [activeTab, setActiveTab] = useState<'orders' | 'farmers' | 'districts' | 'drivers'>('orders');
+  const [activeTab, setActiveTab] = useState<'orders' | 'farmers' | 'districts' | 'drivers' | 'rates'>('orders');
   const [newDriver, setNewDriver] = useState({ name: '', mobile: '', vehicle: '', district: 'Guntur', password: '' });
   const [creatingDriver, setCreatingDriver] = useState(false);
   const [settlingFarmerId, setSettlingFarmerId] = useState<string | null>(null);
   const [retrainingModel, setRetrainingModel] = useState(false);
+  const [vegList, setVegList] = useState<string[]>([]);
+  const [districtList, setDistrictList] = useState<string[]>([]);
+  const [overrideForm, setOverrideForm] = useState({ vegetable: 'Tomato', district: 'All Districts', price: '', note: '' });
+  const [savingOverride, setSavingOverride] = useState(false);
 
   const fetchOverview = async (tokenOverride?: string) => {
     const tok = tokenOverride || adminToken;
@@ -47,6 +51,12 @@ export default function AdminDashboard() {
   useEffect(() => {
     if (adminToken) {
       fetchOverview(adminToken);
+      Promise.all([api.get('/vegetables-list'), api.get('/districts')])
+        .then(([vRes, dRes]) => {
+          if (vRes.data.success) setVegList(vRes.data.vegetables || []);
+          if (dRes.data.success) setDistrictList((dRes.data.districts || []).map((d: any) => d.district));
+        })
+        .catch(() => {});
     }
   }, [adminToken]);
 
@@ -139,6 +149,56 @@ export default function AdminDashboard() {
   const districtStats = data?.district_stats || [];
   const drivers = data?.drivers || [];
   const payoutHistory = data?.payout_history || [];
+  const priceOverrides = data?.price_overrides || [];
+
+  const handleSaveOverride = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const rate = parseFloat(overrideForm.price);
+    if (!overrideForm.vegetable || isNaN(rate) || rate <= 0) {
+      toast.error('Enter a valid positive farmer rate (₹/kg)');
+      return;
+    }
+    setSavingOverride(true);
+    try {
+      const res = await api.post(
+        '/admin/price-overrides',
+        {
+          vegetable: overrideForm.vegetable,
+          district: overrideForm.district || 'All Districts',
+          price: rate,
+          note: overrideForm.note,
+        },
+        { headers: { Authorization: `Bearer ${adminToken}` } }
+      );
+      if (res.data.success) {
+        toast.success(`Live Hub rate updated: ${overrideForm.vegetable} (${overrideForm.district}) -> ₹${rate}/kg`);
+        setOverrideForm((prev) => ({ ...prev, price: '', note: '' }));
+        fetchOverview();
+      } else {
+        toast.error(res.data.message || 'Could not save rate override');
+      }
+    } catch {
+      toast.error('Server error saving price override');
+    } finally {
+      setSavingOverride(false);
+    }
+  };
+
+  const handleDeleteOverride = async (overrideKey: string) => {
+    try {
+      const res = await api.delete(`/admin/price-overrides/${encodeURIComponent(overrideKey)}`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      if (res.data.success) {
+        toast.success('Reverted to AI & market dataset rate');
+        fetchOverview();
+      } else {
+        toast.error(res.data.message || 'Could not remove override');
+      }
+    } catch {
+      toast.error('Failed to revert rate override');
+    }
+  };
 
   const handleSettleFarmer = async (f: any) => {
     if (!f?.balance_due || f.balance_due <= 0) return;
@@ -331,6 +391,7 @@ export default function AdminDashboard() {
         {[
           { id: 'orders', label: `Recent Orders (${recentOrders.length})` },
           { id: 'farmers', label: `Farmer Settlements (${farmerSettlements.length})` },
+          { id: 'rates', label: `Market Rates (${priceOverrides.length})` },
           { id: 'districts', label: `District Hubs (${districtStats.length})` },
           {
             id: 'drivers',
@@ -524,6 +585,117 @@ export default function AdminDashboard() {
           )}
         </div>
       ) : null}
+
+      {activeTab === 'rates' && (
+        <div className="space-y-5">
+          <div className="p-6 rounded-3xl glass border-emerald-500/20 space-y-4">
+            <div>
+              <h3 className="text-base font-black text-white flex items-center gap-2">
+                <IndianRupee className="w-5 h-5 text-emerald-400" /> Daily Market Spike Override
+              </h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Override today&apos;s equal farmer pay rate when real-world mandi prices suddenly spike or drop. Updates Farmer Portal, Customer Storefront, and Checkout immediately.
+              </p>
+            </div>
+            <form onSubmit={handleSaveOverride} className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              <select
+                value={overrideForm.vegetable}
+                onChange={(e) => setOverrideForm({ ...overrideForm, vegetable: e.target.value })}
+                className="input-dark text-xs"
+              >
+                {(vegList.length > 0 ? vegList : ['Tomato', 'Onion', 'Potato', 'Green Chilli', 'Brinjal', 'Okra', 'Cabbage', 'Cauliflower']).map((v) => (
+                  <option key={v} value={v}>{v}</option>
+                ))}
+              </select>
+              <select
+                value={overrideForm.district}
+                onChange={(e) => setOverrideForm({ ...overrideForm, district: e.target.value })}
+                className="input-dark text-xs"
+              >
+                <option value="All Districts">All Districts (Statewide)</option>
+                {districtList.map((d) => (
+                  <option key={d} value={d}>{d}</option>
+                ))}
+              </select>
+              <input
+                type="number"
+                step="any"
+                min="1"
+                required
+                placeholder="Farmer Pay ₹/kg (e.g. 75)"
+                value={overrideForm.price}
+                onChange={(e) => setOverrideForm({ ...overrideForm, price: e.target.value })}
+                className="input-dark text-xs"
+              />
+              <input
+                type="text"
+                placeholder="Reason (e.g. Rain supply spike)"
+                value={overrideForm.note}
+                onChange={(e) => setOverrideForm({ ...overrideForm, note: e.target.value })}
+                className="input-dark text-xs"
+              />
+              <button
+                type="submit"
+                disabled={savingOverride}
+                className="py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs flex items-center justify-center gap-1.5 disabled:opacity-50"
+              >
+                {savingOverride ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                Apply Rate
+              </button>
+            </form>
+            {Number(overrideForm.price) > 0 && (
+              <p className="text-[11px] text-emerald-300 font-semibold">
+                Preview: Farmers earn <b>₹{Math.round(Number(overrideForm.price))}/kg</b> · Consumers pay{' '}
+                <b>₹{Math.round(Number(overrideForm.price)) + Math.max(3, Math.round(Math.round(Number(overrideForm.price)) * 0.12))}/kg</b>
+              </p>
+            )}
+          </div>
+
+          <div className="rounded-3xl glass border-white/10 overflow-hidden shadow-2xl">
+            {priceOverrides.length === 0 ? (
+              <div className="p-12 text-center text-sm text-slate-400">
+                No active price overrides. All crops currently follow the AI + Market dataset rate.
+              </div>
+            ) : (
+              <div className="divide-y divide-white/5">
+                {priceOverrides.map((ov: any) => {
+                  const base = Math.max(1, Math.round(Number(ov.price || 0)));
+                  const retail = base + Math.max(3, Math.round(base * 0.12));
+                  return (
+                    <div key={ov.key} className="p-4 flex flex-wrap items-center justify-between gap-4 hover:bg-white/5">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-black text-white text-sm">{ov.vegetable}</span>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300 border border-blue-500/30">
+                            📍 {ov.district}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-400 mt-0.5">
+                          {ov.note || 'Manual spike override'} · {ov.updated_at ? new Date(ov.updated_at).toLocaleString() : ''}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-4">
+                        <div className="text-right">
+                          <div className="text-sm font-black text-emerald-400">Farmer: ₹{ov.price}/kg</div>
+                          <div className="text-[10px] text-slate-400">Storefront: ₹{retail}/kg</div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteOverride(ov.key)}
+                          className="px-3 py-1.5 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-300 border border-red-500/25 text-xs font-bold flex items-center gap-1"
+                          title="Revert to AI rate"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" /> Revert
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {activeTab === 'drivers' && (
         <div className="space-y-5">
