@@ -80,7 +80,7 @@ def admin_overview(authorization: Optional[str] = Header(None)):
         status = str(o.get("status") or "pending").lower()
         dist_name = str(o.get("consumer_district") or (o.get("items", [{}])[0].get("district") if o.get("items") else "") or "Unknown").strip() or "Unknown"
 
-        pickup_dist = str(o.get("hub_district") or (o.get("items", [{}])[0].get("district") if o.get("items") else "") or dist_name).strip()
+        pickup_dist = str((o.get("items", [{}])[0].get("district") if o.get("items") else "") or dist_name).strip()
 
         if status == "cancelled":
             cancelled_orders += 1
@@ -92,7 +92,6 @@ def admin_overview(authorization: Optional[str] = Header(None)):
                     "consumer_name": o.get("consumer_name", "Customer"),
                     "consumer_district": dist_name,
                     "pickup_district": pickup_dist,
-                    "distance_km": o.get("distance_km"),
                     "status": "cancelled",
                     "payment_method": o.get("payment_method", "Cash on Delivery"),
                     "payment_status": o.get("payment_status", "Cancelled"),
@@ -184,7 +183,6 @@ def admin_overview(authorization: Optional[str] = Header(None)):
                 "consumer_name": o.get("consumer_name", "Customer"),
                 "consumer_district": dist_name,
                 "pickup_district": pickup_dist,
-                "distance_km": o.get("distance_km"),
                 "status": status,
                 "payment_method": o.get("payment_method", "Cash on Delivery"),
                 "payment_status": o.get("payment_status", ""),

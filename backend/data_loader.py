@@ -263,15 +263,6 @@ def get_district_coords(district: str = "") -> tuple[Optional[float], Optional[f
             return coords
     return None, None
 
-def compute_delivery_fee(subtotal: float, distance_km: Optional[float] = None) -> float:
-    """Distance-tiered hub delivery pricing supporting local & inter-district orders."""
-    sub = float(subtotal or 0)
-    if distance_km is None or distance_km <= 15.0:
-        return 0.0 if sub >= 199 else 20.0
-    if distance_km <= 60.0:
-        return 20.0 if sub >= 299 else 40.0
-    return 30.0 if sub >= 499 else 60.0
-
 VEGETABLES = sorted(prices_df["vegetable"].dropna().unique().tolist())
 DISTRICTS = sorted(districts_df["district"].dropna().unique().tolist())
 

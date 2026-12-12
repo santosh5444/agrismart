@@ -134,7 +134,7 @@ export default function LiveDeliveryMap({ order, isOpen, onClose }: LiveDelivery
           : `Arriving in ${etaMins} mins`
         : 'Driver accepted · On the way'
       : serverStatus === 'packing'
-      ? 'Packing fresh harvest at local hub'
+      ? 'Packing fresh harvest from local farm'
       : 'Order placed · Waiting for driver to accept';
 
   return (
@@ -215,12 +215,12 @@ export default function LiveDeliveryMap({ order, isOpen, onClose }: LiveDelivery
                 />
               )}
 
-              {/* Regional Farm Hub */}
+              {/* Pickup Location */}
               <Marker position={[hubLat, hubLon]} icon={hubIcon}>
                 <Popup>
                   <div className="text-xs font-sans">
-                    <b className="text-green-700">AgriSmart Dispatch Hub</b>
-                    <p className="text-[11px] text-gray-500 m-0">Fresh produce pickup center</p>
+                    <b className="text-green-700">Pickup Point</b>
+                    <p className="text-[11px] text-gray-500 m-0">Fresh produce pickup location</p>
                   </div>
                 </Popup>
               </Marker>
@@ -236,7 +236,7 @@ export default function LiveDeliveryMap({ order, isOpen, onClose }: LiveDelivery
                           ? 'Order delivered!'
                           : hasLiveDriverGps
                           ? `${remainingKm < 1 ? `${Math.round(remainingKm * 1000)} m` : `${remainingKm} km`} away`
-                          : 'Accepted · En route from hub'}
+                          : 'Accepted · On the way'}
                       </p>
                     </div>
                   </Popup>
@@ -299,7 +299,7 @@ export default function LiveDeliveryMap({ order, isOpen, onClose }: LiveDelivery
                 <p className="text-[11px] text-slate-400 mt-0.5">
                   {driverAccepted
                     ? <>AgriSmart Delivery Partner · Vehicle <b className="text-slate-200">{tracking.rider_vehicle || 'AP-07-AG'}</b></>
-                    : 'Live rider location appears automatically once a driver accepts pickup'}
+                    : 'Live rider location appears automatically once a partner accepts pickup'}
                 </p>
               </div>
             </div>

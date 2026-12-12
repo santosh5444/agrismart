@@ -100,7 +100,6 @@ def api_driver_login(req: DriverLoginRequest):
 def get_driver_orders(
     lat: Optional[float] = None,
     lon: Optional[float] = None,
-    show_all: bool = False,
     authorization: Optional[str] = Header(None),
 ):
     driver = _verify_driver(authorization)
@@ -118,7 +117,6 @@ def get_driver_orders(
     delivered_trips = 0
     active_trips = 0
     cod_collected = 0.0
-    other_hub_count = 0
     for o in sorted_orders:
         tracking = o.get("tracking") or {}
         assigned_id = str(tracking.get("driver_id") or "")
@@ -132,7 +130,7 @@ def get_driver_orders(
             else:
                 active_trips += 1
 
-        # Drivers see orders they claimed, OR unassigned active orders matching their Hub / GPS location
+        # Drivers see trips they claimed, OR unassigned active orders near their location / area
         if assigned_id and assigned_id != driver_id:
             continue
         if not assigned_id and status in ("delivered", "cancelled"):
@@ -141,22 +139,33 @@ def get_driver_orders(
         items = o.get("items") or []
         item_parts = [f"{float(it.get('quantity', 0) or 0):g}kg {it.get('vegetable', 'Crop')}" for it in items]
         pickup_districts = sorted({str(it.get("district") or "").strip() for it in items if it.get("district")})
-        primary_hub = str(tracking.get("hub_district") or o.get("hub_district") or (pickup_districts[0] if pickup_districts else "") or o.get("consumer_district") or "").strip()
+        primary_area = str((pickup_districts[0] if pickup_districts else "") or o.get("consumer_district") or "").strip()
 
-        hub_lat = tracking.get("hub_lat")
-        hub_lon = tracking.get("hub_lon")
-        if hub_lat is None or hub_lon is None:
-            hub_lat, hub_lon = get_district_coords(primary_hub)
-        pickup_km = _haversine_km(d_lat, d_lon, hub_lat, hub_lon)
+        pickup_lat = tracking.get("hub_lat")
+        pickup_lon = tracking.get("hub_lon")
+        if pickup_lat is None or pickup_lon is None:
+            pickup_lat, pickup_lon = get_district_coords(primary_area)
+        pickup_km = _haversine_km(d_lat, d_lon, pickup_lat, pickup_lon)
+        drop_km = _haversine_km(d_lat, d_lon, tracking.get("dest_lat"), tracking.get("dest_lon"))
 
-        if not assigned_id and not show_all and driver_district:
-            hub_matches = (
-                primary_hub.lower() == driver_district.lower()
-                or any(pd.lower() == driver_district.lower() for pd in pickup_districts)
+        if not assigned_id:
+            area_matches = bool(
+                driver_district and (
+                    primary_area.lower() == driver_district.lower()
+                    or str(o.get("consumer_district") or "").strip().lower() == driver_district.lower()
+                    or any(pd.lower() == driver_district.lower() for pd in pickup_districts)
+                )
             )
-            gps_nearby = (lat is not None and lon is not None and pickup_km is not None and pickup_km <= 35.0)
-            if not hub_matches and not gps_nearby:
-                other_hub_count += 1
+            gps_nearby = (
+                lat is not None and lon is not None and (
+                    (pickup_km is not None and pickup_km <= 25.0)
+                    or (drop_km is not None and drop_km <= 25.0)
+                )
+            )
+            if (lat is not None and lon is not None):
+                if not gps_nearby and not area_matches:
+                    continue
+            elif driver_district and not area_matches:
                 continue
 
         driver_orders.append({
@@ -171,7 +180,7 @@ def get_driver_orders(
             "payment_status": o.get("payment_status", "Pay on Delivery"),
             "total_amount": o.get("total_amount", 0),
             "items_summary": ", ".join(item_parts),
-            "pickup_district": primary_hub or ", ".join(pickup_districts) or o.get("consumer_district", ""),
+            "pickup_district": primary_area or ", ".join(pickup_districts) or o.get("consumer_district", ""),
             "pickup_km": pickup_km,
             "claimed_by_me": assigned_id == driver_id,
             "tracking": tracking,
@@ -190,7 +199,6 @@ def get_driver_orders(
         "payouts": my_payouts,
         "summary": {
             "driver_district": driver_district,
-            "other_hub_orders": other_hub_count,
             "trip_rate": DRIVER_TRIP_FEE,
             "delivered_trips": delivered_trips,
             "active_trips": active_trips,

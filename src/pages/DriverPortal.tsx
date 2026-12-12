@@ -48,7 +48,6 @@ export default function DriverPortal() {
   const [driverPayouts, setDriverPayouts] = useState<any[]>([]);
   const [driverSummary, setDriverSummary] = useState<{
     driver_district?: string;
-    other_hub_orders?: number;
     trip_rate?: number;
     delivered_trips?: number;
     active_trips?: number;
@@ -68,7 +67,6 @@ export default function DriverPortal() {
   const [loadingOrders, setLoadingOrders] = useState(false);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'active' | 'completed'>('active');
-  const [showAllHubs, setShowAllHubs] = useState(false);
 
   const [gpsEnabled, setGpsEnabled] = useState(true);
   const [currentCoords, setCurrentCoords] = useState<{ lat: number; lon: number } | null>(null);
@@ -85,7 +83,7 @@ export default function DriverPortal() {
     }).catch(() => {});
   }, []);
 
-  const fetchOrders = async (tokenOverride?: string, showAllOverride?: boolean) => {
+  const fetchOrders = async (tokenOverride?: string) => {
     const tok = tokenOverride || driverToken;
     if (!tok) return;
     setLoadingOrders(true);
@@ -94,9 +92,6 @@ export default function DriverPortal() {
       if (currentCoords) {
         params.set('lat', String(currentCoords.lat));
         params.set('lon', String(currentCoords.lon));
-      }
-      if (showAllOverride ?? showAllHubs) {
-        params.set('show_all', 'true');
       }
       const q = params.toString();
       const res = await api.get(q ? `/driver/orders?${q}` : '/driver/orders', {
@@ -122,12 +117,12 @@ export default function DriverPortal() {
 
   useEffect(() => {
     if (!driverToken) return;
-    fetchOrders(driverToken, showAllHubs);
+    fetchOrders(driverToken);
     const poll = setInterval(() => {
-      if (!document.hidden) fetchOrders(driverToken, showAllHubs);
+      if (!document.hidden) fetchOrders(driverToken);
     }, 10000);
     return () => clearInterval(poll);
-  }, [driverToken, showAllHubs]);
+  }, [driverToken]);
 
   const activeDispatchedOrders = orders.filter(
     (o) => o.claimed_by_me && String(o.status).toLowerCase() === 'dispatched'
@@ -448,25 +443,14 @@ export default function DriverPortal() {
               {driverProfile?.name || 'Delivery Partner'}
             </h1>
             <p className="text-xs text-slate-400">
-              Vehicle <b className="text-amber-300">{driverProfile?.vehicle}</b> · Hub: {driverProfile?.district}
+              Vehicle <b className="text-amber-300">{driverProfile?.vehicle}</b> · Service Area: {driverProfile?.district}
             </p>
           </div>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            onClick={() => setShowAllHubs((p) => !p)}
-            className={`px-3 py-2 rounded-xl border text-xs font-bold transition-all ${
-              showAllHubs
-                ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
-                : 'bg-white/5 border-white/10 text-slate-300 hover:text-white'
-            }`}
-            title="Toggle between your nearby Hub orders and all 12 hubs"
-          >
-            {showAllHubs
-              ? 'All Hubs Queue'
-              : `📍 ${driverSummary.driver_district || driverProfile?.district || 'Local'} Hub Only${driverSummary.other_hub_orders ? ` (+${driverSummary.other_hub_orders} other)` : ''}`}
-          </button>
+          <span className="px-3 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs font-bold text-slate-300">
+            📍 Nearby Orders ({driverSummary.driver_district || driverProfile?.district || 'Local'})
+          </span>
           <button
             type="button"
             disabled={loadingOrders}
@@ -500,7 +484,7 @@ export default function DriverPortal() {
         <div className="p-4 rounded-2xl glass border-amber-500/25">
           <p className="text-[10px] font-bold uppercase tracking-wider text-amber-300">Payout Status</p>
           <p className="text-2xl font-black text-amber-300 mt-1">₹{driverSummary.balance_due ?? 0} due</p>
-          <p className="text-[10px] text-slate-400 mt-0.5">Settled by Hub: ₹{driverSummary.settled_amount ?? 0}</p>
+          <p className="text-[10px] text-slate-400 mt-0.5">Settled by AgriSmart: ₹{driverSummary.settled_amount ?? 0}</p>
         </div>
       </div>
 
@@ -608,7 +592,7 @@ export default function DriverPortal() {
                   <div className="flex items-center gap-2 text-slate-300">
                     <PackageCheck className="w-4 h-4 text-green-400 shrink-0" />
                     <span>
-                      Pickup Hub: <b className="text-white">{ord.pickup_district || 'Local AgriSmart Hub'}</b>
+                      Pickup Area: <b className="text-white">{ord.pickup_district || 'Local Farm'}</b>
                       {typeof ord.pickup_km === 'number' && (
                         <span className="text-emerald-300 font-semibold ml-1.5">({ord.pickup_km} km away)</span>
                       )}
@@ -674,7 +658,7 @@ export default function DriverPortal() {
           <div className="px-5 py-3.5 bg-emerald-500/5 border-b border-emerald-500/10 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <IndianRupee className="w-4 h-4 text-emerald-400" />
-              <h3 className="text-sm font-black text-white">Payouts Received from Hub</h3>
+              <h3 className="text-sm font-black text-white">Payouts Received</h3>
             </div>
             <span className="text-[11px] font-bold text-emerald-300">{driverPayouts.length} Transfers</span>
           </div>

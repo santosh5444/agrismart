@@ -26,7 +26,7 @@ export default function AdminDashboard() {
   const [districtList, setDistrictList] = useState<string[]>([]);
   const [overrideForm, setOverrideForm] = useState({ vegetable: 'Tomato', district: 'All Districts', price: '', note: '' });
   const [savingOverride, setSavingOverride] = useState(false);
-  const [hubFilter, setHubFilter] = useState<string>('All Hubs');
+  const [hubFilter, setHubFilter] = useState<string>('All Districts');
 
   const fetchOverview = async (tokenOverride?: string) => {
     const tok = tokenOverride || adminToken;
@@ -154,10 +154,10 @@ export default function AdminDashboard() {
   const driverPayoutHistory = data?.driver_payout_history || [];
   const priceOverrides = data?.price_overrides || [];
 
-  const filteredOrders = hubFilter === 'All Hubs'
+  const filteredOrders = hubFilter === 'All Districts'
     ? recentOrders
     : recentOrders.filter((o: any) => o.consumer_district === hubFilter || o.pickup_district === hubFilter);
-  const filteredDrivers = hubFilter === 'All Hubs'
+  const filteredDrivers = hubFilter === 'All Districts'
     ? drivers
     : drivers.filter((d: any) => d.district === hubFilter);
 
@@ -355,11 +355,11 @@ export default function AdminDashboard() {
             value={hubFilter}
             onChange={(e) => setHubFilter(e.target.value)}
             className="px-3 py-2 rounded-xl bg-slate-900/90 border border-white/15 text-xs font-bold text-white outline-none"
-            title="Filter view by Store Hub"
+            title="Filter view by District"
           >
-            <option value="All Hubs">All {districtList.length || 12} Store Hubs</option>
+            <option value="All Districts">All Districts</option>
             {districtList.map((d) => (
-              <option key={d} value={d}>📍 {d} Hub</option>
+              <option key={d} value={d}>📍 {d}</option>
             ))}
           </select>
           <button
@@ -440,7 +440,7 @@ export default function AdminDashboard() {
           { id: 'orders', label: `Recent Orders (${filteredOrders.length})` },
           { id: 'farmers', label: `Farmer Settlements (${farmerSettlements.length})` },
           { id: 'rates', label: `Market Rates (${priceOverrides.length})` },
-          { id: 'districts', label: `District Hubs (${districtStats.length})` },
+          { id: 'districts', label: `Districts (${districtStats.length})` },
           {
             id: 'drivers',
             label: `Drivers (${filteredDrivers.length})${summary.pending_drivers ? ` · ${summary.pending_drivers} Pending` : ''}`,
@@ -471,7 +471,7 @@ export default function AdminDashboard() {
         <div className="rounded-3xl glass border-white/10 overflow-hidden shadow-2xl">
           {filteredOrders.length === 0 ? (
             <div className="p-14 text-center text-sm text-slate-400">
-              {hubFilter === 'All Hubs' ? 'No orders placed yet.' : `No orders for ${hubFilter} Hub yet.`}
+              {hubFilter === 'All Districts' ? 'No orders placed yet.' : `No orders in ${hubFilter} yet.`}
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -493,12 +493,7 @@ export default function AdminDashboard() {
                       <td className="p-4 font-black text-white whitespace-nowrap">{o.id}</td>
                       <td className="p-4">
                         <div className="font-semibold text-white">{o.consumer_name}</div>
-                        <div className="text-[10px] text-slate-400">
-                          📍 {o.pickup_district && o.pickup_district !== o.consumer_district
-                            ? `${o.pickup_district} Hub → ${o.consumer_district}`
-                            : o.consumer_district}
-                          {typeof o.distance_km === 'number' && o.distance_km > 0 ? ` (${o.distance_km} km)` : ''}
-                        </div>
+                        <div className="text-[10px] text-slate-400">📍 {o.consumer_district}</div>
                       </td>
                       <td className="p-4 text-slate-300 max-w-xs truncate" title={o.items_summary}>
                         {o.items_summary}
@@ -851,7 +846,7 @@ export default function AdminDashboard() {
           <div className="rounded-3xl glass border-white/10 overflow-hidden shadow-2xl">
             {filteredDrivers.length === 0 ? (
               <div className="p-12 text-center text-sm text-slate-400">
-                {hubFilter === 'All Hubs' ? 'No delivery partners registered yet.' : `No drivers assigned to ${hubFilter} Hub yet.`}
+                {hubFilter === 'All Districts' ? 'No delivery partners registered yet.' : `No drivers assigned to ${hubFilter} yet.`}
               </div>
             ) : (
               <div className="divide-y divide-white/5">

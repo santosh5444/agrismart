@@ -15,7 +15,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import toast from 'react-hot-toast';
 import { calculateDistance } from '../utils/distance';
 
-interface SearchResult { id?: string; farmer_name?: string; mobile?: string; land_acres?: number; vegetable: string; district: string; lat?: number; lon?: number; avg_price: number; quantity?: number; farmer_id?: string; farm_count?: number; is_pool?: boolean; distance_km?: number; is_remote_hub?: boolean; }
+interface SearchResult { id?: string; farmer_name?: string; mobile?: string; land_acres?: number; vegetable: string; district: string; lat?: number; lon?: number; avg_price: number; quantity?: number; farmer_id?: string; farm_count?: number; is_pool?: boolean; distance_km?: number; }
 
 const VEG_EMOJIS: Record<string, string> = {
   Tomato: '🍅', Onion: '🧅', Carrot: '🥕', Brinjal: '🍆', Capsicum: '🫑',
@@ -166,34 +166,10 @@ export default function HomePage() {
   const defaultAddress = resolvedAddress || [manualStreet, manualCity, userLocation, manualPincode].filter(Boolean).join(', ');
   const finalDeliveryAddress = deliveryAddressInput.trim() || defaultAddress || userLocation;
 
-  const getCartMaxDistanceKm = (): number | null => {
-    let maxD: number | null = null;
-    for (const it of items) {
-      let d: number | null = typeof it.distance_km === 'number' ? it.distance_km : null;
-      if (consumerLoc && typeof it.lat === 'number' && typeof it.lon === 'number') {
-        d = calculateDistance(consumerLoc.lat, consumerLoc.lon, it.lat, it.lon);
-      } else if (!consumerLoc && it.district && userLocation) {
-        const cDist = safeDistricts.find((x: any) => x.district === userLocation) as any;
-        const hDist = safeDistricts.find((x: any) => x.district === it.district) as any;
-        if (cDist?.latitude && cDist?.longitude && hDist?.latitude && hDist?.longitude) {
-          d = calculateDistance(cDist.latitude, cDist.longitude, hDist.latitude, hDist.longitude);
-        }
-      }
-      if (d !== null && (maxD === null || d > maxD)) maxD = d;
-    }
-    return maxD;
-  };
-
   const calculateTotalDeliveryFee = () => {
     const subtotal = getTotal();
-    const maxKm = getCartMaxDistanceKm();
-    if (maxKm === null || maxKm <= 15.0) {
-      return subtotal >= 199 ? 0 : 20;
-    }
-    if (maxKm <= 60.0) {
-      return subtotal >= 299 ? 20 : 40;
-    }
-    return subtotal >= 499 ? 30 : 60;
+    if (subtotal >= 199) return 0; // FREE Delivery on orders >= ₹199
+    return 20; // Flat ₹20 partner delivery fee
   };
 
   const fetchConsumerOrders = async () => {
@@ -296,7 +272,6 @@ export default function HomePage() {
         mobile: 'Protected',
         lat: match.lat,
         lon: match.lon,
-        distance_km: match.distance_km,
       });
       addedCount += 1;
     }
@@ -569,45 +544,33 @@ export default function HomePage() {
                       </div>
 
                       <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/20 text-xs">
-                        {(() => {
-                          const maxKm = getCartMaxDistanceKm();
-                          const total = getTotal();
-                          const fee = calculateTotalDeliveryFee();
-                          if (maxKm === null || maxKm <= 15.0) {
-                            return total >= 199 ? (
-                              <p className="text-green-400 font-bold flex items-center gap-1.5">
-                                🎉 <span>FREE Local Hub Delivery Unlocked! (Order &gt;= ₹199)</span>
-                              </p>
-                            ) : (
-                              <div className="space-y-1.5">
-                                <div className="flex justify-between text-[11px] text-slate-300">
-                                  <span>Add <b>₹{199 - total}</b> more for <b>FREE Delivery</b></span>
-                                  <span className="text-blue-400 font-bold">₹{total}/199</span>
-                                </div>
-                                <div className="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden">
-                                  <div
-                                    className="bg-blue-500 h-full rounded-full transition-all duration-300"
-                                    style={{ width: `${Math.min(100, (total / 199) * 100)}%` }}
-                                  />
-                                </div>
-                              </div>
-                            );
-                          }
-                          return (
-                            <p className="text-blue-300 font-semibold">
-                              🚚 Nearest Hub Delivery ({maxKm} km) · {maxKm <= 60 ? (fee === 20 ? 'Discounted ₹20 rate applied!' : '₹40 regional rate (₹20 on ₹299+)') : (fee === 30 ? 'Discounted ₹30 rate applied!' : '₹60 inter-district hub rate (₹30 on ₹499+)')}
-                            </p>
-                          );
-                        })()}
+                        {getTotal() >= 199 ? (
+                          <p className="text-green-400 font-bold flex items-center gap-1.5">
+                            🎉 <span>FREE Delivery Unlocked! (Order &gt;= ₹199)</span>
+                          </p>
+                        ) : (
+                          <div className="space-y-1.5">
+                            <div className="flex justify-between text-[11px] text-slate-300">
+                              <span>Add <b>₹{199 - getTotal()}</b> more for <b>FREE Delivery</b></span>
+                              <span className="text-blue-400 font-bold">₹{getTotal()}/199</span>
+                            </div>
+                            <div className="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden">
+                              <div
+                                className="bg-blue-500 h-full rounded-full transition-all duration-300"
+                                style={{ width: `${Math.min(100, (getTotal() / 199) * 100)}%` }}
+                              />
+                            </div>
+                          </div>
+                        )}
                       </div>
 
                       <div className="flex justify-between text-sm"><span>Produce Subtotal</span><span>₹{getTotal()}</span></div>
                       <div className="flex justify-between text-sm">
-                        <span>Hub Delivery</span>
+                        <span>Partner Delivery</span>
                         <span className="text-green-400 font-bold">
                           {calculateTotalDeliveryFee() === 0
                             ? 'FREE (Order >= ₹199)'
-                            : `₹${calculateTotalDeliveryFee()}`}
+                            : '₹20 Flat Rate'}
                         </span>
                       </div>
                       <div className="flex justify-between text-sm">
@@ -618,9 +581,17 @@ export default function HomePage() {
                         <span className="text-white font-medium">₹{PLATFORM_FEE}</span>
                       </div>
                       <div className="flex justify-between border-t border-white/10 pt-4 mb-2"><span className="text-lg font-black text-white">Total</span><span className="text-2xl font-black text-green-400">₹{getTotal() + calculateTotalDeliveryFee() + PLATFORM_FEE}</span></div>
+                      {items.some(i => consumerLoc && i.lat && i.lon && (calculateDistance(consumerLoc.lat, consumerLoc.lon, i.lat, i.lon) || 0) > 20.0) && (
+                        <p className="text-[10px] text-red-400 font-bold text-center mt-2">
+                          ⚠️ Some items in your basket are outside the 20 km partner delivery range. Please remove them.
+                        </p>
+                      )}
                       <button
                         onClick={handleProceedCheckout}
-                        disabled={isProcessing}
+                        disabled={
+                          isProcessing ||
+                          items.some(i => consumerLoc && i.lat && i.lon && (calculateDistance(consumerLoc.lat, consumerLoc.lon, i.lat, i.lon) || 0) > 20.0)
+                        }
                         className="w-full py-4 rounded-2xl bg-blue-600 text-white font-black hover:bg-blue-500 disabled:opacity-50"
                       >
                         {isProcessing ? 'Checking stock...' : 'Checkout Now'}
@@ -846,8 +817,7 @@ export default function HomePage() {
                     : (consumerLoc && typeof res.lat === 'number' && !isNaN(res.lat) && typeof res.lon === 'number' && !isNaN(res.lon))
                     ? calculateDistance(consumerLoc.lat, consumerLoc.lon, res.lat, res.lon)
                     : null;
-                  const etaMins = distance !== null ? Math.max(20, Math.min(180, Math.round(18 + distance * 1.6))) : 30;
-                  const isRemote = Boolean(res.is_remote_hub) || (distance !== null && distance > 15);
+                  const etaMins = distance !== null ? Math.max(15, Math.min(55, Math.round(15 + distance * 2.0))) : 30;
                   const inCartItem = items.find(
                     (it) => String(it.id) === String(res.id) && String(it.farmer_id) === String(res.farmer_id)
                   );
@@ -871,17 +841,15 @@ export default function HomePage() {
                                 </span>
                               )}
                               <p className="text-[10px] text-slate-400 mt-0.5 flex flex-wrap items-center gap-1">
-                                <span>📍 {res.district} {isRemote ? 'Hub' : 'Store'}</span>
+                                <span>📍 {res.district}</span>
                                 {distance !== null && (
                                   <>
                                     <span>·</span>
-                                    <span className={isRemote ? 'text-amber-300 font-semibold' : 'text-blue-300 font-semibold'}>
-                                      {distance} km
-                                    </span>
+                                    <span className="text-blue-300 font-semibold">{distance} km</span>
                                   </>
                                 )}
                                 <span>·</span>
-                                <span className="text-blue-300 font-semibold">⚡ {etaMins >= 60 ? `${Math.round(etaMins / 60)}h ${etaMins % 60}m` : `${etaMins} mins`}</span>
+                                <span className="text-blue-300 font-semibold">⚡ {etaMins} mins</span>
                                 {res.farm_count && res.farm_count > 0 && (
                                   <>
                                     <span>·</span>
@@ -961,7 +929,6 @@ export default function HomePage() {
                               mobile: 'Protected',
                               lat: res.lat,
                               lon: res.lon,
-                              distance_km: distance ?? undefined,
                             });
                             toast.success(`Added ${res.vegetable} to cart!`);
                           }}
