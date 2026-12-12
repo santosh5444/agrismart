@@ -40,7 +40,7 @@ export default function LandingPage() {
   }, [token, role, navigate]);
 
   return (
-    <div className="relative min-h-screen flex flex-col items-center justify-start overflow-y-auto overflow-x-hidden px-4 pt-10 pb-16 custom-scrollbar">
+    <div className="relative min-h-screen flex flex-col items-center justify-start overflow-x-clip px-4 pt-10 pb-16">
 
       {/* ── Background neon orbs ───────────────────── */}
       <div className="orb orb-green w-[600px] h-[600px] -top-40 -left-40" />

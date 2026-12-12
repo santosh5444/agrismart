@@ -72,7 +72,7 @@ export default function FarmerLogin() {
   };
 
   return (
-    <div className="flex justify-center items-center min-h-screen relative px-4 pt-20 pb-12 overflow-y-auto custom-scrollbar">
+    <div className="flex justify-center items-center min-h-screen relative overflow-x-clip px-4 pt-16 pb-12">
       {/* Floating emojis */}
       {VEGGIES.map((v, i) => (
         <div key={i} className="absolute text-3xl select-none pointer-events-none" style={{
