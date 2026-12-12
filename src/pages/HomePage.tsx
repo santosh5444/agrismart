@@ -5,7 +5,7 @@ import { getVegTelugu } from '../utils/telugu';
 import {
   Search, MapPin, TrendingDown, TrendingUp, Loader2,
   Star, ShoppingCart, Trash2, Plus, Minus, Package, Truck, X,
-  CreditCard, Banknote, ClipboardList, CheckCircle2, Clock, PackageCheck, Navigation, Zap, RotateCcw
+  CreditCard, Banknote, ClipboardList, CheckCircle2, Clock, PackageCheck, Navigation, Zap, RotateCcw, XCircle
 } from 'lucide-react';
 
 const LiveDeliveryMap = lazy(() => import('../components/LiveDeliveryMap'));
@@ -55,6 +55,7 @@ export default function HomePage() {
   const [deliveryAddressInput, setDeliveryAddressInput] = useState(localStorage.getItem('consumer_delivery_address') || '');
   const [consumerOrders, setConsumerOrders] = useState<any[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
+  const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
   const [checkoutStep, setCheckoutStep] = useState<'cart' | 'receipt'>('cart');
   const [isProcessing, setIsProcessing] = useState(false);
   const [receiptData, setReceiptData] = useState<any>(null);
@@ -210,6 +211,27 @@ export default function HomePage() {
       }
     } catch (err) {
       console.error('Failed to mark order delivered:', err);
+    }
+  };
+
+  const handleCancelOrder = async (orderId: string) => {
+    setCancellingOrderId(orderId);
+    try {
+      const res = await api.put(`/farmer/consumer-orders/${encodeURIComponent(orderId)}/cancel`, {
+        user_id: currentUserId || 'guest',
+      });
+      if (res.data.success && res.data.order) {
+        setConsumerOrders((prev) => prev.map((o) => (o.id === orderId ? res.data.order : o)));
+        setTrackedOrder((prev: any) => (prev && prev.id === orderId ? null : prev));
+        toast.success(`Order ${orderId} cancelled & stock restored.`);
+        try { await fetchVegetables(searchQuery, searchDistrict); } catch {}
+      } else {
+        toast.error(res.data.message || 'Could not cancel order');
+      }
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Could not cancel order');
+    } finally {
+      setCancellingOrderId(null);
     }
   };
 
@@ -1011,8 +1033,10 @@ export default function HomePage() {
                   </div>
                 ) : (
                   consumerOrders.map((ord) => {
+                    const ordStatus = String(ord.status || 'pending').toLowerCase();
+                    const isCancelled = ordStatus === 'cancelled';
                     const statusSteps = ['pending', 'packing', 'dispatched', 'delivered'];
-                    const curStepIdx = Math.max(0, statusSteps.indexOf(String(ord.status || 'pending').toLowerCase()));
+                    const curStepIdx = Math.max(0, statusSteps.indexOf(ordStatus));
                     return (
                       <div key={ord.id} className="p-4 rounded-2xl bg-white/5 border border-white/10 space-y-3">
                         <div className="flex justify-between items-start">
@@ -1021,28 +1045,36 @@ export default function HomePage() {
                             <p className="text-[10px] text-slate-400">{ord.created_at ? new Date(ord.created_at).toLocaleString() : ''}</p>
                           </div>
                           <span className={`text-[10px] font-bold uppercase px-2.5 py-1 rounded-full border flex items-center gap-1 ${
-                            ord.status === 'delivered' ? 'bg-green-500/15 text-green-400 border-green-500/30' :
-                            ord.status === 'dispatched' ? 'bg-blue-500/15 text-blue-400 border-blue-500/30' :
-                            ord.status === 'packing' ? 'bg-amber-500/15 text-amber-400 border-amber-500/30' :
+                            ordStatus === 'delivered' ? 'bg-green-500/15 text-green-400 border-green-500/30' :
+                            ordStatus === 'dispatched' ? 'bg-blue-500/15 text-blue-400 border-blue-500/30' :
+                            ordStatus === 'packing' ? 'bg-amber-500/15 text-amber-400 border-amber-500/30' :
+                            isCancelled ? 'bg-red-500/15 text-red-400 border-red-500/30' :
                             'bg-slate-500/15 text-slate-300 border-slate-500/30'
                           }`}>
-                            {ord.status === 'delivered' ? <CheckCircle2 className="w-3 h-3" /> :
-                             ord.status === 'dispatched' ? <Truck className="w-3 h-3" /> :
-                             ord.status === 'packing' ? <PackageCheck className="w-3 h-3" /> :
+                            {ordStatus === 'delivered' ? <CheckCircle2 className="w-3 h-3" /> :
+                             ordStatus === 'dispatched' ? <Truck className="w-3 h-3" /> :
+                             ordStatus === 'packing' ? <PackageCheck className="w-3 h-3" /> :
+                             isCancelled ? <XCircle className="w-3 h-3" /> :
                              <Clock className="w-3 h-3" />}
                             {ord.status || 'pending'}
                           </span>
                         </div>
 
                         {/* Status progress bar */}
-                        <div className="grid grid-cols-4 gap-1 pt-1">
-                          {['Placed', 'Packing', 'On Way', 'Delivered'].map((label, idx) => (
-                            <div key={label} className="space-y-1">
-                              <div className={`h-1.5 rounded-full transition-all ${idx <= curStepIdx ? 'bg-green-500' : 'bg-slate-800'}`} />
-                              <div className={`text-[9px] text-center font-bold ${idx <= curStepIdx ? 'text-green-400' : 'text-slate-600'}`}>{label}</div>
-                            </div>
-                          ))}
-                        </div>
+                        {isCancelled ? (
+                          <div className="px-3 py-1.5 rounded-xl bg-red-500/10 border border-red-500/20 text-[10px] font-semibold text-red-300">
+                            Order cancelled before dispatch · Fresh stock restored to market
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-4 gap-1 pt-1">
+                            {['Placed', 'Packing', 'On Way', 'Delivered'].map((label, idx) => (
+                              <div key={label} className="space-y-1">
+                                <div className={`h-1.5 rounded-full transition-all ${idx <= curStepIdx ? 'bg-green-500' : 'bg-slate-800'}`} />
+                                <div className={`text-[9px] text-center font-bold ${idx <= curStepIdx ? 'text-green-400' : 'text-slate-600'}`}>{label}</div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
 
                         <div className="border-t border-white/5 pt-2 space-y-1.5">
                           {(ord.items || []).map((it: any, idx: number) => (
@@ -1061,7 +1093,7 @@ export default function HomePage() {
                             <span className="px-2 py-0.5 rounded bg-white/5 text-slate-300 font-semibold">{ord.payment_method} · {ord.payment_status}</span>
                             <span className="text-sm font-black text-green-400">₹{ord.total_amount}</span>
                           </div>
-                          {String(ord.status || '').toLowerCase() === 'delivered' ? (
+                          {ordStatus === 'delivered' ? (
                             <div className="flex gap-2 mt-1">
                               <button
                                 type="button"
@@ -1079,14 +1111,36 @@ export default function HomePage() {
                                 <MapPin className="w-3.5 h-3.5" /> Details
                               </button>
                             </div>
-                          ) : (
+                          ) : isCancelled ? (
                             <button
                               type="button"
-                              onClick={() => { setIsOrdersOpen(false); setTrackedOrder(ord); }}
-                              className="w-full mt-1 py-2 rounded-xl bg-blue-600/20 hover:bg-blue-600 text-blue-300 hover:text-white border border-blue-500/30 text-xs font-black flex items-center justify-center gap-1.5 transition-all"
+                              onClick={() => handleReorder(ord)}
+                              className="w-full mt-1 py-2 rounded-xl bg-green-600/20 hover:bg-green-600 text-green-300 hover:text-white border border-green-500/30 text-xs font-black flex items-center justify-center gap-1.5 transition-all"
                             >
-                              <Navigation className="w-3.5 h-3.5" /> Track Live Rider on Map
+                              <RotateCcw className="w-3.5 h-3.5" /> Reorder Items
                             </button>
+                          ) : (
+                            <div className="flex gap-2 mt-1">
+                              <button
+                                type="button"
+                                onClick={() => { setIsOrdersOpen(false); setTrackedOrder(ord); }}
+                                className="flex-1 py-2 rounded-xl bg-blue-600/20 hover:bg-blue-600 text-blue-300 hover:text-white border border-blue-500/30 text-xs font-black flex items-center justify-center gap-1.5 transition-all"
+                              >
+                                <Navigation className="w-3.5 h-3.5" /> Track Live Rider on Map
+                              </button>
+                              {ordStatus === 'pending' && (
+                                <button
+                                  type="button"
+                                  disabled={cancellingOrderId === ord.id}
+                                  onClick={() => handleCancelOrder(ord.id)}
+                                  className="px-3 py-2 rounded-xl bg-red-500/15 hover:bg-red-600 text-red-300 hover:text-white border border-red-500/30 text-xs font-bold flex items-center justify-center gap-1 transition-all disabled:opacity-50"
+                                  title="Cancel order before packing"
+                                >
+                                  {cancellingOrderId === ord.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <XCircle className="w-3.5 h-3.5" />}
+                                  Cancel
+                                </button>
+                              )}
+                            </div>
                           )}
                         </div>
                       </div>

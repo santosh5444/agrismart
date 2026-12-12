@@ -203,6 +203,8 @@ def _compute_order_status(items: list) -> str:
     statuses = [str(it.get("item_status", "pending")).lower() for it in items]
     if not statuses:
         return "pending"
+    if all(s == "cancelled" for s in statuses):
+        return "cancelled"
     if all(s == "delivered" for s in statuses):
         return "delivered"
     if all(s in ("dispatched", "delivered") for s in statuses):
@@ -514,7 +516,8 @@ def get_farmer_orders(farmer_id: str = "", mobile: str = "", authorization: Opti
             continue
         farmer_subtotal = round(sum(float(it.get("farmer_payout", it.get("line_total", 0))) for it in my_items), 2)
         farmer_status = _compute_order_status(my_items)
-        total_earnings += farmer_subtotal
+        if farmer_status != "cancelled":
+            total_earnings += farmer_subtotal
         if farmer_status in ("pending", "packing"):
             pending_count += 1
         farmer_orders.append({
@@ -637,5 +640,54 @@ def complete_consumer_order(order_id: str, req: ConsumerOrderCompleteRequest, au
 
         if not target:
             return {"success": False, "message": "Order not found"}
+        _save_orders(orders)
+        return {"success": True, "order": _sanitize_order_for_consumer(target)}
+
+@router.put("/consumer-orders/{order_id}/cancel")
+def cancel_consumer_order(order_id: str, req: ConsumerOrderCompleteRequest, authorization: Optional[str] = Header(None)):
+    req_uid = str(req.user_id or "").strip()
+    if authorization and isinstance(authorization, str):
+        decoded = decode_token(authorization.replace("Bearer ", "").strip())
+        if decoded and decoded.get("role") == "consumer" and decoded.get("sub"):
+            if req_uid and req_uid != str(decoded.get("sub")):
+                return {"success": False, "message": "Unauthorized consumer order cancellation"}
+            req_uid = str(decoded.get("sub"))
+
+    with _db_lock:
+        orders = _load_orders()
+        crops = _load_crops()
+        crop_map = {str(c.get("id")): c for c in crops}
+        target = None
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        for o in orders:
+            if o.get("id") == order_id:
+                owner_id = str(o.get("consumer_id", ""))
+                if owner_id and owner_id != "guest" and req_uid and owner_id != req_uid:
+                    return {"success": False, "message": "Unauthorized consumer order cancellation"}
+                cur_status = str(o.get("status") or "pending").lower()
+                if cur_status == "cancelled":
+                    return {"success": False, "message": "Order is already cancelled"}
+                if cur_status != "pending":
+                    return {"success": False, "message": f"Cannot cancel order once it is {cur_status}."}
+
+                for it in o.get("items", []):
+                    it["item_status"] = "cancelled"
+                    c = crop_map.get(str(it.get("product_id", "")))
+                    if c is not None:
+                        c["quantity"] = round(float(c.get("quantity", 0) or 0) + float(it.get("quantity", 0) or 0), 4)
+
+                o["status"] = "cancelled"
+                o["cancelled_at"] = now_iso
+                if "UPI" in str(o.get("payment_status", "")):
+                    o["payment_status"] = "Refund Initiated"
+                else:
+                    o["payment_status"] = "Cancelled"
+                target = o
+                break
+
+        if not target:
+            return {"success": False, "message": "Order not found"}
+        _save_crops(crops)
         _save_orders(orders)
         return {"success": True, "order": _sanitize_order_for_consumer(target)}

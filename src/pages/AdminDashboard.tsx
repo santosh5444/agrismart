@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import api from '../api';
 import {
   ShieldCheck, Lock, IndianRupee, TrendingUp, Users, Package,
-  RefreshCw, LogOut, Loader2, CheckCircle2, Clock, Truck, PackageCheck, MapPin, Plus, Trash2
+  RefreshCw, LogOut, Loader2, CheckCircle2, Clock, Truck, PackageCheck, MapPin, Plus, Trash2, XCircle
 } from 'lucide-react';
 import toast, { Toaster } from 'react-hot-toast';
 
@@ -19,6 +19,7 @@ export default function AdminDashboard() {
   const [activeTab, setActiveTab] = useState<'orders' | 'farmers' | 'districts' | 'drivers'>('orders');
   const [newDriver, setNewDriver] = useState({ name: '', mobile: '', vehicle: '', district: 'Guntur', password: '' });
   const [creatingDriver, setCreatingDriver] = useState(false);
+  const [settlingFarmerId, setSettlingFarmerId] = useState<string | null>(null);
 
   const fetchOverview = async (tokenOverride?: string) => {
     const tok = tokenOverride || adminToken;
@@ -136,6 +137,34 @@ export default function AdminDashboard() {
   const farmerSettlements = data?.farmer_settlements || [];
   const districtStats = data?.district_stats || [];
   const drivers = data?.drivers || [];
+  const payoutHistory = data?.payout_history || [];
+
+  const handleSettleFarmer = async (f: any) => {
+    if (!f?.balance_due || f.balance_due <= 0) return;
+    setSettlingFarmerId(f.farmer_id);
+    try {
+      const res = await api.post(
+        '/admin/settlements',
+        {
+          farmer_id: f.farmer_id,
+          farmer_name: f.farmer_name,
+          amount: f.balance_due,
+          reference: 'UPI / Bank Settlement',
+        },
+        { headers: { Authorization: `Bearer ${adminToken}` } }
+      );
+      if (res.data.success) {
+        toast.success(`Settled ₹${f.balance_due} to ${f.farmer_name}`);
+        fetchOverview();
+      } else {
+        toast.error(res.data.message || 'Could not record settlement');
+      }
+    } catch {
+      toast.error('Server error recording settlement');
+    } finally {
+      setSettlingFarmerId(null);
+    }
+  };
 
   const handleCreateDriver = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -245,7 +274,9 @@ export default function AdminDashboard() {
             <Users className="w-4 h-4 text-blue-400" />
           </div>
           <p className="text-3xl font-black text-white mt-2">₹{summary.total_farmer_payout ?? 0}</p>
-          <p className="text-[10px] text-slate-400 mt-1">{summary.total_kg_sold ?? 0} kg procured from farmers</p>
+          <p className="text-[10px] text-slate-400 mt-1">
+            ₹{summary.total_settled_payout ?? 0} settled · <span className="text-amber-300 font-semibold">₹{summary.total_balance_due ?? 0} due</span>
+          </p>
         </div>
 
         <div className="p-5 rounded-2xl glass border-amber-500/25">
@@ -264,7 +295,7 @@ export default function AdminDashboard() {
           </div>
           <p className="text-3xl font-black text-white mt-2">{summary.total_orders ?? 0}</p>
           <p className="text-[10px] text-slate-400 mt-1">
-            {summary.delivered_orders ?? 0} delivered · {summary.active_orders ?? 0} active
+            {summary.delivered_orders ?? 0} delivered · {summary.active_orders ?? 0} active{summary.cancelled_orders ? ` · ${summary.cancelled_orders} cancelled` : ''}
           </p>
         </div>
       </div>
@@ -338,11 +369,13 @@ export default function AdminDashboard() {
                           o.status === 'delivered' ? 'bg-green-500/15 text-green-400 border-green-500/30' :
                           o.status === 'dispatched' ? 'bg-blue-500/15 text-blue-400 border-blue-500/30' :
                           o.status === 'packing' ? 'bg-amber-500/15 text-amber-400 border-amber-500/30' :
+                          o.status === 'cancelled' ? 'bg-red-500/15 text-red-400 border-red-500/30' :
                           'bg-slate-500/15 text-slate-300 border-slate-500/30'
                         }`}>
                           {o.status === 'delivered' ? <CheckCircle2 className="w-3 h-3" /> :
                            o.status === 'dispatched' ? <Truck className="w-3 h-3" /> :
                            o.status === 'packing' ? <PackageCheck className="w-3 h-3" /> :
+                           o.status === 'cancelled' ? <XCircle className="w-3 h-3" /> :
                            <Clock className="w-3 h-3" />}
                           {o.status}
                         </span>
@@ -355,35 +388,77 @@ export default function AdminDashboard() {
           )}
         </div>
       ) : activeTab === 'farmers' ? (
-        <div className="rounded-3xl glass border-white/10 overflow-hidden shadow-2xl">
-          {farmerSettlements.length === 0 ? (
-            <div className="p-14 text-center text-sm text-slate-400">No farmer settlements recorded yet.</div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-white/5 text-[10px] uppercase tracking-wider text-slate-400">
-                  <tr>
-                    <th className="p-4">Farmer</th>
-                    <th className="p-4 text-right">Orders</th>
-                    <th className="p-4 text-right">Kg Supplied</th>
-                    <th className="p-4 text-right">Delivered Payout</th>
-                    <th className="p-4 text-right">In-Progress</th>
-                    <th className="p-4 text-right text-blue-300">Total Earned</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/5">
-                  {farmerSettlements.map((f: any) => (
-                    <tr key={f.farmer_id} className="hover:bg-white/5 transition-colors">
-                      <td className="p-4 font-bold text-white">{f.farmer_name}</td>
-                      <td className="p-4 text-right text-slate-300">{f.orders}</td>
-                      <td className="p-4 text-right text-slate-300">{f.kg_sold} kg</td>
-                      <td className="p-4 text-right text-emerald-400 font-bold">₹{f.delivered_earned}</td>
-                      <td className="p-4 text-right text-amber-300 font-semibold">₹{f.pending_earned}</td>
-                      <td className="p-4 text-right text-white font-black">₹{f.total_earned}</td>
+        <div className="space-y-5">
+          <div className="rounded-3xl glass border-white/10 overflow-hidden shadow-2xl">
+            {farmerSettlements.length === 0 ? (
+              <div className="p-14 text-center text-sm text-slate-400">No farmer settlements recorded yet.</div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-white/5 text-[10px] uppercase tracking-wider text-slate-400">
+                    <tr>
+                      <th className="p-4">Farmer</th>
+                      <th className="p-4 text-right">Orders</th>
+                      <th className="p-4 text-right">Kg</th>
+                      <th className="p-4 text-right">Delivered</th>
+                      <th className="p-4 text-right">In-Progress</th>
+                      <th className="p-4 text-right text-emerald-300">Settled</th>
+                      <th className="p-4 text-right text-amber-300">Balance Due</th>
+                      <th className="p-4 text-right">Settlement</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {farmerSettlements.map((f: any) => (
+                      <tr key={f.farmer_id} className="hover:bg-white/5 transition-colors">
+                        <td className="p-4 font-bold text-white">{f.farmer_name}</td>
+                        <td className="p-4 text-right text-slate-300">{f.orders}</td>
+                        <td className="p-4 text-right text-slate-300">{f.kg_sold} kg</td>
+                        <td className="p-4 text-right text-white font-bold">₹{f.delivered_earned}</td>
+                        <td className="p-4 text-right text-slate-400 font-semibold">₹{f.pending_earned}</td>
+                        <td className="p-4 text-right text-emerald-400 font-bold">₹{f.settled_amount ?? 0}</td>
+                        <td className="p-4 text-right font-black text-amber-300">₹{f.balance_due ?? 0}</td>
+                        <td className="p-4 text-right">
+                          {(f.balance_due ?? 0) > 0 ? (
+                            <button
+                              type="button"
+                              disabled={settlingFarmerId === f.farmer_id}
+                              onClick={() => handleSettleFarmer(f)}
+                              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black transition-all disabled:opacity-50"
+                            >
+                              {settlingFarmerId === f.farmer_id ? 'Settling...' : `Mark Settled (₹${f.balance_due})`}
+                            </button>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-400">
+                              <CheckCircle2 className="w-3.5 h-3.5" /> Cleared
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {payoutHistory.length > 0 && (
+            <div className="rounded-3xl glass border-white/10 overflow-hidden shadow-2xl">
+              <div className="px-5 py-3.5 bg-white/5 border-b border-white/10 flex items-center justify-between">
+                <h3 className="text-xs font-black uppercase tracking-wider text-slate-300">Recent Settlement Payouts</h3>
+                <span className="text-[11px] text-slate-400">{payoutHistory.length} recorded</span>
+              </div>
+              <div className="divide-y divide-white/5">
+                {payoutHistory.map((p: any) => (
+                  <div key={p.id} className="px-5 py-3 flex items-center justify-between text-xs hover:bg-white/5">
+                    <div>
+                      <span className="font-black text-white">{p.farmer_name}</span>
+                      <span className="text-slate-500 ml-2 text-[11px]">{p.id} · {p.reference || 'Settlement'}</span>
+                      <div className="text-[10px] text-slate-500">{p.settled_at ? new Date(p.settled_at).toLocaleString() : ''}</div>
+                    </div>
+                    <span className="font-black text-emerald-400 text-sm">+ ₹{p.amount}</span>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </div>

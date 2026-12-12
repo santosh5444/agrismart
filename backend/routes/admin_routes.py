@@ -1,17 +1,21 @@
 import os
 import hmac
+import uuid
+import threading
+from datetime import datetime, timezone
 from typing import Optional
 from fastapi import APIRouter, Header
 from pydantic import BaseModel
 
 try:
-    from ..db_helper import db_load
+    from ..db_helper import db_load, db_save
     from ..auth import create_token, decode_token, driver_signup, list_drivers, delete_driver, set_driver_status
 except ImportError:
-    from db_helper import db_load
+    from db_helper import db_load, db_save
     from auth import create_token, decode_token, driver_signup, list_drivers, delete_driver, set_driver_status
 
 router = APIRouter(prefix="/api/admin")
+_payout_lock = threading.Lock()
 
 ADMIN_PASSKEY = os.environ.get("ADMIN_PASSKEY", "agrismart-admin-2026")
 
@@ -46,10 +50,17 @@ def admin_overview(authorization: Optional[str] = Header(None)):
     orders = db_load("orders", [])
     crops = db_load("crops", [])
     users = db_load("users", {"farmers": {}, "consumers": {}})
+    payouts = db_load("payouts", [])
+
+    settled_by_farmer = {}
+    for p in payouts:
+        fid_p = str(p.get("farmer_id") or "")
+        settled_by_farmer[fid_p] = settled_by_farmer.get(fid_p, 0.0) + float(p.get("amount", 0) or 0)
 
     total_orders = len(orders)
     delivered_orders = 0
     active_orders = 0
+    cancelled_orders = 0
     gross_sales = 0.0
     total_produce_subtotal = 0.0
     total_farmer_payout = 0.0
@@ -66,6 +77,30 @@ def admin_overview(authorization: Optional[str] = Header(None)):
 
     for o in sorted_orders:
         status = str(o.get("status") or "pending").lower()
+        dist_name = str(o.get("consumer_district") or (o.get("items", [{}])[0].get("district") if o.get("items") else "") or "Unknown").strip() or "Unknown"
+
+        if status == "cancelled":
+            cancelled_orders += 1
+            item_parts = [f"{float(it.get('quantity', 0) or 0):g}kg {it.get('vegetable', 'Crop')}" for it in o.get("items", [])]
+            if len(recent_orders) < 25:
+                recent_orders.append({
+                    "id": o.get("id"),
+                    "created_at": o.get("created_at"),
+                    "consumer_name": o.get("consumer_name", "Customer"),
+                    "consumer_district": dist_name,
+                    "status": "cancelled",
+                    "payment_method": o.get("payment_method", "Cash on Delivery"),
+                    "payment_status": o.get("payment_status", "Cancelled"),
+                    "subtotal": 0.0,
+                    "delivery_fee": 0.0,
+                    "platform_fee": 0.0,
+                    "total_amount": 0.0,
+                    "farmer_payout": 0.0,
+                    "hub_margin": 0.0,
+                    "items_summary": ", ".join(item_parts),
+                })
+            continue
+
         if status == "delivered":
             delivered_orders += 1
         else:
@@ -123,7 +158,6 @@ def admin_overview(authorization: Optional[str] = Header(None)):
         total_platform_fees += platform_fee
         total_kg_sold += order_kg
 
-        dist_name = str(o.get("consumer_district") or (o.get("items", [{}])[0].get("district") if o.get("items") else "") or "Unknown").strip() or "Unknown"
         if dist_name not in district_map:
             district_map[dist_name] = {
                 "district": dist_name,
@@ -156,19 +190,27 @@ def admin_overview(authorization: Optional[str] = Header(None)):
                 "items_summary": ", ".join(item_parts),
             })
 
-    farmer_settlements = [
-        {
+    farmer_settlements = []
+    total_settled_payout = 0.0
+    total_balance_due = 0.0
+    for f in farmer_map.values():
+        deliv_e = round(f["delivered_earned"], 2)
+        settled_amt = round(settled_by_farmer.get(f["farmer_id"], 0.0), 2)
+        bal_due = max(0.0, round(deliv_e - settled_amt, 2))
+        total_settled_payout += settled_amt
+        total_balance_due += bal_due
+        farmer_settlements.append({
             "farmer_id": f["farmer_id"],
             "farmer_name": f["farmer_name"],
             "orders": len(f["order_ids"]),
             "kg_sold": round(f["kg_sold"], 1),
             "total_earned": round(f["total_earned"], 2),
-            "delivered_earned": round(f["delivered_earned"], 2),
+            "delivered_earned": deliv_e,
             "pending_earned": round(f["pending_earned"], 2),
-        }
-        for f in farmer_map.values()
-    ]
-    farmer_settlements.sort(key=lambda x: x["total_earned"], reverse=True)
+            "settled_amount": settled_amt,
+            "balance_due": bal_due,
+        })
+    farmer_settlements.sort(key=lambda x: (x["balance_due"], x["total_earned"]), reverse=True)
 
     district_stats = [
         {
@@ -187,15 +229,19 @@ def admin_overview(authorization: Optional[str] = Header(None)):
 
     drivers = list_drivers()
     pending_drivers = sum(1 for d in drivers if d.get("status") == "pending")
+    payout_history = sorted(payouts, key=lambda p: str(p.get("settled_at") or ""), reverse=True)[:30]
     return {
         "success": True,
         "summary": {
             "total_orders": total_orders,
             "delivered_orders": delivered_orders,
             "active_orders": active_orders,
+            "cancelled_orders": cancelled_orders,
             "gross_sales": round(gross_sales, 2),
             "total_produce_subtotal": round(total_produce_subtotal, 2),
             "total_farmer_payout": round(total_farmer_payout, 2),
+            "total_settled_payout": round(total_settled_payout, 2),
+            "total_balance_due": round(total_balance_due, 2),
             "total_hub_margin": round(total_hub_margin, 2),
             "total_delivery_fees": round(total_delivery_fees, 2),
             "total_platform_fees": round(total_platform_fees, 2),
@@ -208,10 +254,41 @@ def admin_overview(authorization: Optional[str] = Header(None)):
             "pending_drivers": pending_drivers,
         },
         "farmer_settlements": farmer_settlements,
+        "payout_history": payout_history,
         "district_stats": district_stats,
         "recent_orders": recent_orders,
         "drivers": drivers,
     }
+
+
+class AdminSettlementRequest(BaseModel):
+    farmer_id: str
+    farmer_name: str = ""
+    amount: float
+    reference: str = ""
+
+
+@router.post("/settlements")
+def admin_record_settlement(req: AdminSettlementRequest, authorization: Optional[str] = Header(None)):
+    if not _verify_admin(authorization):
+        return {"success": False, "message": "Unauthorized admin access"}
+    amt = round(float(req.amount or 0), 2)
+    if amt <= 0 or not req.farmer_id:
+        return {"success": False, "message": "Farmer ID and positive settlement amount are required"}
+
+    with _payout_lock:
+        payouts = db_load("payouts", [])
+        record = {
+            "id": f"PAY-{uuid.uuid4().hex[:6].upper()}",
+            "farmer_id": str(req.farmer_id),
+            "farmer_name": req.farmer_name or "Farmer",
+            "amount": amt,
+            "reference": (req.reference or "").strip() or "Bank/UPI Transfer",
+            "settled_at": datetime.now(timezone.utc).isoformat(),
+        }
+        payouts.append(record)
+        db_save("payouts", payouts)
+        return {"success": True, "payout": record}
 
 
 class AdminCreateDriverRequest(BaseModel):

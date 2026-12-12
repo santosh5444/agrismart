@@ -97,7 +97,7 @@ def get_driver_orders(authorization: Optional[str] = Header(None)):
         # Drivers see orders they claimed, OR unassigned active orders available to pick up
         if assigned_id and assigned_id != driver_id:
             continue
-        if not assigned_id and status == "delivered":
+        if not assigned_id and status in ("delivered", "cancelled"):
             continue
 
         items = o.get("items") or []
@@ -147,6 +147,8 @@ def claim_and_dispatch_order(order_id: str, req: DriverClaimRequest = DriverClai
                     return {"success": False, "message": "Order already claimed by another driver"}
                 if str(o.get("status") or "").lower() == "delivered":
                     return {"success": False, "message": "Order is already delivered"}
+                if str(o.get("status") or "").lower() == "cancelled":
+                    return {"success": False, "message": "Order was cancelled by customer"}
 
                 tracking["driver_id"] = driver_id
                 tracking["rider_name"] = driver_name
