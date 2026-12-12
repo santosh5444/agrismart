@@ -16,6 +16,7 @@ except ImportError:
 
 router = APIRouter(prefix="/api/admin")
 _payout_lock = threading.Lock()
+DRIVER_TRIP_FEE = 30.0
 
 ADMIN_PASSKEY = os.environ.get("ADMIN_PASSKEY", "agrismart-admin-2026")
 
@@ -229,7 +230,53 @@ def admin_overview(authorization: Optional[str] = Header(None)):
 
     drivers = list_drivers()
     pending_drivers = sum(1 for d in drivers if d.get("status") == "pending")
+
+    driver_trip_stats = {}
+    for o in orders:
+        st = str(o.get("status") or "pending").lower()
+        if st == "cancelled":
+            continue
+        tr = o.get("tracking") or {}
+        d_id = str(tr.get("driver_id") or "")
+        if not d_id:
+            continue
+        bucket = driver_trip_stats.setdefault(d_id, {"delivered": 0, "active": 0, "cod": 0.0})
+        if st == "delivered":
+            bucket["delivered"] += 1
+            if "cash" in str(o.get("payment_method") or "").lower():
+                bucket["cod"] += float(o.get("total_amount", 0) or 0)
+        else:
+            bucket["active"] += 1
+
+    driver_payouts = db_load("driver_payouts", [])
+    driver_settled_map = {}
+    for dp in driver_payouts:
+        did = str(dp.get("driver_id") or "")
+        if did:
+            driver_settled_map[did] = round(driver_settled_map.get(did, 0.0) + float(dp.get("amount", 0) or 0), 2)
+
+    total_driver_earned = 0.0
+    total_driver_settled = 0.0
+    total_driver_due = 0.0
+    for d in drivers:
+        did = str(d.get("id") or "")
+        st_info = driver_trip_stats.get(did, {"delivered": 0, "active": 0, "cod": 0.0})
+        earned_amt = round(st_info["delivered"] * DRIVER_TRIP_FEE, 2)
+        settled_amt = round(driver_settled_map.get(did, 0.0), 2)
+        due_amt = round(max(0.0, earned_amt - settled_amt), 2)
+        d["delivered_trips"] = st_info["delivered"]
+        d["active_trips"] = st_info["active"]
+        d["cod_collected"] = round(st_info["cod"], 2)
+        d["trip_rate"] = DRIVER_TRIP_FEE
+        d["earned_amount"] = earned_amt
+        d["settled_amount"] = settled_amt
+        d["balance_due"] = due_amt
+        total_driver_earned += earned_amt
+        total_driver_settled += settled_amt
+        total_driver_due += due_amt
+
     payout_history = sorted(payouts, key=lambda p: str(p.get("settled_at") or ""), reverse=True)[:30]
+    driver_payout_history = sorted(driver_payouts, key=lambda p: str(p.get("settled_at") or ""), reverse=True)[:30]
     overrides_raw = db_load("price_overrides", {})
     price_overrides = sorted(
         (list(overrides_raw.values()) if isinstance(overrides_raw, dict) else []),
@@ -258,9 +305,13 @@ def admin_overview(authorization: Optional[str] = Header(None)):
             "registered_consumers": len(users.get("consumers", {})),
             "registered_drivers": len(drivers),
             "pending_drivers": pending_drivers,
+            "total_driver_earned": round(total_driver_earned, 2),
+            "total_driver_settled": round(total_driver_settled, 2),
+            "total_driver_due": round(total_driver_due, 2),
         },
         "farmer_settlements": farmer_settlements,
         "payout_history": payout_history,
+        "driver_payout_history": driver_payout_history,
         "price_overrides": price_overrides,
         "district_stats": district_stats,
         "recent_orders": recent_orders,
@@ -344,6 +395,36 @@ def admin_record_settlement(req: AdminSettlementRequest, authorization: Optional
         }
         payouts.append(record)
         db_save("payouts", payouts)
+        return {"success": True, "payout": record}
+
+
+class AdminDriverSettlementRequest(BaseModel):
+    driver_id: str
+    driver_name: str = ""
+    amount: float
+    reference: str = ""
+
+
+@router.post("/driver-settlements")
+def admin_record_driver_settlement(req: AdminDriverSettlementRequest, authorization: Optional[str] = Header(None)):
+    if not _verify_admin(authorization):
+        return {"success": False, "message": "Unauthorized admin access"}
+    amt = round(float(req.amount or 0), 2)
+    if amt <= 0 or not req.driver_id:
+        return {"success": False, "message": "Driver ID and positive settlement amount are required"}
+
+    with _payout_lock:
+        driver_payouts = db_load("driver_payouts", [])
+        record = {
+            "id": f"DPAY-{uuid.uuid4().hex[:6].upper()}",
+            "driver_id": str(req.driver_id),
+            "driver_name": req.driver_name or "Delivery Partner",
+            "amount": amt,
+            "reference": (req.reference or "").strip() or "Driver UPI/Cash Payout",
+            "settled_at": datetime.now(timezone.utc).isoformat(),
+        }
+        driver_payouts.append(record)
+        db_save("driver_payouts", driver_payouts)
         return {"success": True, "payout": record}
 
 

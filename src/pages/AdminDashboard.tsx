@@ -20,6 +20,7 @@ export default function AdminDashboard() {
   const [newDriver, setNewDriver] = useState({ name: '', mobile: '', vehicle: '', district: 'Guntur', password: '' });
   const [creatingDriver, setCreatingDriver] = useState(false);
   const [settlingFarmerId, setSettlingFarmerId] = useState<string | null>(null);
+  const [settlingDriverId, setSettlingDriverId] = useState<string | null>(null);
   const [retrainingModel, setRetrainingModel] = useState(false);
   const [vegList, setVegList] = useState<string[]>([]);
   const [districtList, setDistrictList] = useState<string[]>([]);
@@ -149,7 +150,35 @@ export default function AdminDashboard() {
   const districtStats = data?.district_stats || [];
   const drivers = data?.drivers || [];
   const payoutHistory = data?.payout_history || [];
+  const driverPayoutHistory = data?.driver_payout_history || [];
   const priceOverrides = data?.price_overrides || [];
+
+  const handleSettleDriver = async (drv: any) => {
+    if (!drv?.balance_due || drv.balance_due <= 0) return;
+    setSettlingDriverId(drv.id);
+    try {
+      const res = await api.post(
+        '/admin/driver-settlements',
+        {
+          driver_id: drv.id,
+          driver_name: drv.name,
+          amount: drv.balance_due,
+          reference: 'Driver UPI / Cash Payout',
+        },
+        { headers: { Authorization: `Bearer ${adminToken}` } }
+      );
+      if (res.data.success) {
+        toast.success(`Settled ₹${drv.balance_due} to driver ${drv.name}`);
+        fetchOverview();
+      } else {
+        toast.error(res.data.message || 'Could not record driver payout');
+      }
+    } catch {
+      toast.error('Server error recording driver payout');
+    } finally {
+      setSettlingDriverId(null);
+    }
+  };
 
   const handleSaveOverride = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -694,11 +723,47 @@ export default function AdminDashboard() {
               </div>
             )}
           </div>
+
+          {driverPayoutHistory.length > 0 && (
+            <div className="rounded-3xl glass border-white/10 overflow-hidden shadow-2xl">
+              <div className="px-5 py-3.5 bg-white/5 border-b border-white/10 flex items-center justify-between">
+                <h3 className="text-xs font-black uppercase tracking-wider text-slate-300">Recent Driver Payouts</h3>
+                <span className="text-[11px] text-slate-400">{driverPayoutHistory.length} recorded</span>
+              </div>
+              <div className="divide-y divide-white/5">
+                {driverPayoutHistory.map((p: any) => (
+                  <div key={p.id} className="px-5 py-3 flex items-center justify-between text-xs hover:bg-white/5">
+                    <div>
+                      <span className="font-black text-white">{p.driver_name}</span>
+                      <span className="text-slate-500 ml-2 text-[11px]">{p.id} · {p.reference || 'Driver Payout'}</span>
+                      <div className="text-[10px] text-slate-500">{p.settled_at ? new Date(p.settled_at).toLocaleString() : ''}</div>
+                    </div>
+                    <span className="font-black text-emerald-400 text-sm">+ ₹{p.amount}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
       {activeTab === 'drivers' && (
         <div className="space-y-5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="p-4 rounded-2xl glass border-white/10">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Driver Earnings (₹30/trip)</p>
+              <p className="text-2xl font-black text-white mt-1">₹{summary.total_driver_earned ?? 0}</p>
+            </div>
+            <div className="p-4 rounded-2xl glass border-emerald-500/25">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">Driver Payouts Settled</p>
+              <p className="text-2xl font-black text-emerald-400 mt-1">₹{summary.total_driver_settled ?? 0}</p>
+            </div>
+            <div className="p-4 rounded-2xl glass border-amber-500/25">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-amber-300">Driver Balance Due</p>
+              <p className="text-2xl font-black text-amber-300 mt-1">₹{summary.total_driver_due ?? 0}</p>
+            </div>
+          </div>
+
           <div className="p-6 rounded-3xl glass border-amber-500/20 space-y-4">
             <h3 className="text-base font-black text-white flex items-center gap-2">
               <Truck className="w-5 h-5 text-amber-400" /> Add Delivery Partner
@@ -782,8 +847,37 @@ export default function AdminDashboard() {
                       <div className="text-[11px] text-slate-400 mt-0.5">
                         📞 {drv.mobile} · 🛵 {drv.vehicle} · 📍 {drv.district}
                       </div>
+                      <div className="text-[11px] text-slate-300 mt-1 flex flex-wrap items-center gap-2">
+                        <span>Trips: <b>{drv.delivered_trips ?? 0}</b> done</span>
+                        <span>·</span>
+                        <span>Earned: <b className="text-white">₹{drv.earned_amount ?? 0}</b></span>
+                        <span>·</span>
+                        <span>Settled: <b className="text-emerald-400">₹{drv.settled_amount ?? 0}</b></span>
+                        <span>·</span>
+                        <span>Due: <b className="text-amber-300">₹{drv.balance_due ?? 0}</b></span>
+                        {(drv.cod_collected ?? 0) > 0 && (
+                          <>
+                            <span>·</span>
+                            <span className="text-blue-300">COD Cash: <b>₹{drv.cod_collected}</b></span>
+                          </>
+                        )}
+                      </div>
                     </div>
                     <div className="flex items-center gap-2">
+                      {(drv.balance_due ?? 0) > 0 ? (
+                        <button
+                          type="button"
+                          disabled={settlingDriverId === drv.id}
+                          onClick={() => handleSettleDriver(drv)}
+                          className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black transition-all disabled:opacity-50"
+                        >
+                          {settlingDriverId === drv.id ? 'Paying...' : `Mark Settled (₹${drv.balance_due})`}
+                        </button>
+                      ) : (drv.earned_amount ?? 0) > 0 ? (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-400 px-2">
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Cleared
+                        </span>
+                      ) : null}
                       {drv.status !== 'approved' && (
                         <button
                           type="button"
@@ -816,6 +910,27 @@ export default function AdminDashboard() {
               </div>
             )}
           </div>
+
+          {driverPayoutHistory.length > 0 && (
+            <div className="rounded-3xl glass border-white/10 overflow-hidden shadow-2xl">
+              <div className="px-5 py-3.5 bg-white/5 border-b border-white/10 flex items-center justify-between">
+                <h3 className="text-xs font-black uppercase tracking-wider text-slate-300">Recent Driver Payouts</h3>
+                <span className="text-[11px] text-slate-400">{driverPayoutHistory.length} recorded</span>
+              </div>
+              <div className="divide-y divide-white/5">
+                {driverPayoutHistory.map((p: any) => (
+                  <div key={p.id} className="px-5 py-3 flex items-center justify-between text-xs hover:bg-white/5">
+                    <div>
+                      <span className="font-black text-white">{p.driver_name}</span>
+                      <span className="text-slate-500 ml-2 text-[11px]">{p.id} · {p.reference || 'Driver Payout'}</span>
+                      <div className="text-[10px] text-slate-500">{p.settled_at ? new Date(p.settled_at).toLocaleString() : ''}</div>
+                    </div>
+                    <span className="font-black text-emerald-400 text-sm">+ ₹{p.amount}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

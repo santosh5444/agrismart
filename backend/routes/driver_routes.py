@@ -14,6 +14,7 @@ except ImportError:
 router = APIRouter(prefix="/api/driver")
 
 _driver_lock = threading.Lock()
+DRIVER_TRIP_FEE = 30.0
 
 
 class DriverSignupRequest(BaseModel):
@@ -89,10 +90,21 @@ def get_driver_orders(authorization: Optional[str] = Header(None)):
     sorted_orders = sorted(orders, key=lambda o: str(o.get("created_at") or ""), reverse=True)
 
     driver_orders = []
+    delivered_trips = 0
+    active_trips = 0
+    cod_collected = 0.0
     for o in sorted_orders:
         tracking = o.get("tracking") or {}
         assigned_id = str(tracking.get("driver_id") or "")
         status = str(o.get("status") or "pending").lower()
+
+        if assigned_id == driver_id and status != "cancelled":
+            if status == "delivered":
+                delivered_trips += 1
+                if "cash" in str(o.get("payment_method") or "").lower():
+                    cod_collected += float(o.get("total_amount", 0) or 0)
+            else:
+                active_trips += 1
 
         # Drivers see orders they claimed, OR unassigned active orders available to pick up
         if assigned_id and assigned_id != driver_id:
@@ -121,7 +133,27 @@ def get_driver_orders(authorization: Optional[str] = Header(None)):
             "tracking": tracking,
         })
 
-    return {"success": True, "orders": driver_orders}
+    all_dp = db_load("driver_payouts", [])
+    my_payouts = [p for p in all_dp if str(p.get("driver_id") or "") == driver_id]
+    my_payouts.sort(key=lambda p: str(p.get("settled_at") or ""), reverse=True)
+    earned_amount = round(delivered_trips * DRIVER_TRIP_FEE, 2)
+    settled_amount = round(sum(float(p.get("amount", 0) or 0) for p in my_payouts), 2)
+    balance_due = round(max(0.0, earned_amount - settled_amount), 2)
+
+    return {
+        "success": True,
+        "orders": driver_orders,
+        "payouts": my_payouts,
+        "summary": {
+            "trip_rate": DRIVER_TRIP_FEE,
+            "delivered_trips": delivered_trips,
+            "active_trips": active_trips,
+            "cod_collected": round(cod_collected, 2),
+            "earned_amount": earned_amount,
+            "settled_amount": settled_amount,
+            "balance_due": balance_due,
+        },
+    }
 
 
 @router.put("/orders/{order_id}/claim")

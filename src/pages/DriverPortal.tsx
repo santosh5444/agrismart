@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import api from '../api';
 import {
   Truck, Navigation, CheckCircle2, MapPin, Phone, PackageCheck,
-  Loader2, LogOut, RefreshCw, Lock, User, Car, Radio
+  Loader2, LogOut, RefreshCw, Lock, User, Car, Radio, IndianRupee
 } from 'lucide-react';
 import toast, { Toaster } from 'react-hot-toast';
 
@@ -45,6 +45,24 @@ export default function DriverPortal() {
   const [pendingNotice, setPendingNotice] = useState('');
 
   const [orders, setOrders] = useState<any[]>([]);
+  const [driverPayouts, setDriverPayouts] = useState<any[]>([]);
+  const [driverSummary, setDriverSummary] = useState<{
+    trip_rate?: number;
+    delivered_trips?: number;
+    active_trips?: number;
+    cod_collected?: number;
+    earned_amount?: number;
+    settled_amount?: number;
+    balance_due?: number;
+  }>({
+    trip_rate: 30,
+    delivered_trips: 0,
+    active_trips: 0,
+    cod_collected: 0,
+    earned_amount: 0,
+    settled_amount: 0,
+    balance_due: 0,
+  });
   const [loadingOrders, setLoadingOrders] = useState(false);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'active' | 'completed'>('active');
@@ -74,6 +92,8 @@ export default function DriverPortal() {
       });
       if (res.data.success) {
         setOrders(res.data.orders || []);
+        setDriverPayouts(res.data.payouts || []);
+        if (res.data.summary) setDriverSummary(res.data.summary);
       } else {
         sessionStorage.removeItem('agrismart_driver_token');
         sessionStorage.removeItem('agrismart_driver_profile');
@@ -439,6 +459,25 @@ export default function DriverPortal() {
         </div>
       </div>
 
+      {/* Earnings & Payout KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="p-4 rounded-2xl glass border-white/10">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Completed Trips</p>
+          <p className="text-2xl font-black text-white mt-1">{driverSummary.delivered_trips ?? 0}</p>
+          <p className="text-[10px] text-slate-400 mt-0.5">₹{driverSummary.trip_rate ?? 30}/trip · {driverSummary.active_trips ?? 0} active</p>
+        </div>
+        <div className="p-4 rounded-2xl glass border-emerald-500/25">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">Total Earned</p>
+          <p className="text-2xl font-black text-emerald-400 mt-1">₹{driverSummary.earned_amount ?? 0}</p>
+          <p className="text-[10px] text-slate-400 mt-0.5">COD cash collected: ₹{driverSummary.cod_collected ?? 0}</p>
+        </div>
+        <div className="p-4 rounded-2xl glass border-amber-500/25">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-amber-300">Payout Status</p>
+          <p className="text-2xl font-black text-amber-300 mt-1">₹{driverSummary.balance_due ?? 0} due</p>
+          <p className="text-[10px] text-slate-400 mt-0.5">Settled by Hub: ₹{driverSummary.settled_amount ?? 0}</p>
+        </div>
+      </div>
+
       {/* Live GPS Broadcast Bar */}
       <div className="p-4 rounded-2xl glass border-green-500/25 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -598,6 +637,30 @@ export default function DriverPortal() {
           })
         )}
       </div>
+
+      {activeTab === 'completed' && driverPayouts.length > 0 && (
+        <div className="rounded-3xl glass border-emerald-500/20 shadow-2xl overflow-hidden">
+          <div className="px-5 py-3.5 bg-emerald-500/5 border-b border-emerald-500/10 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <IndianRupee className="w-4 h-4 text-emerald-400" />
+              <h3 className="text-sm font-black text-white">Payouts Received from Hub</h3>
+            </div>
+            <span className="text-[11px] font-bold text-emerald-300">{driverPayouts.length} Transfers</span>
+          </div>
+          <div className="divide-y divide-white/5">
+            {driverPayouts.map((p: any) => (
+              <div key={p.id} className="px-5 py-3 flex items-center justify-between text-xs hover:bg-white/5">
+                <div>
+                  <span className="font-black text-white">{p.id}</span>
+                  <span className="text-slate-400 ml-2">· {p.reference || 'Driver Payout'}</span>
+                  <div className="text-[10px] text-slate-500 mt-0.5">{p.settled_at ? new Date(p.settled_at).toLocaleString() : ''}</div>
+                </div>
+                <span className="text-sm font-black text-emerald-400">+ ₹{p.amount}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
