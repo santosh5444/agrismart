@@ -20,6 +20,7 @@ export default function AdminDashboard() {
   const [newDriver, setNewDriver] = useState({ name: '', mobile: '', vehicle: '', district: 'Guntur', password: '' });
   const [creatingDriver, setCreatingDriver] = useState(false);
   const [settlingFarmerId, setSettlingFarmerId] = useState<string | null>(null);
+  const [retrainingModel, setRetrainingModel] = useState(false);
 
   const fetchOverview = async (tokenOverride?: string) => {
     const tok = tokenOverride || adminToken;
@@ -219,6 +220,22 @@ export default function AdminDashboard() {
     }
   };
 
+  const handleRetrainModel = async () => {
+    setRetrainingModel(true);
+    try {
+      const res = await api.post('/train-model', {}, { headers: { Authorization: `Bearer ${adminToken}` } });
+      if (res.data.success) {
+        toast.success(res.data.message || 'AI model retrained!');
+      } else {
+        toast.error(res.data.message || 'Retrain failed');
+      }
+    } catch {
+      toast.error('Failed to retrain AI model');
+    } finally {
+      setRetrainingModel(false);
+    }
+  };
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 pb-24 space-y-6">
       <Toaster position="top-center" toastOptions={{ style: { background: '#1e293b', color: '#fff' } }} />
@@ -237,6 +254,15 @@ export default function AdminDashboard() {
           </div>
         </div>
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={retrainingModel}
+            onClick={handleRetrainModel}
+            className="px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-black flex items-center gap-1.5 transition-all disabled:opacity-50"
+          >
+            {retrainingModel ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <TrendingUp className="w-3.5 h-3.5" />}
+            {retrainingModel ? 'Retraining...' : 'Retrain AI'}
+          </button>
           <button
             type="button"
             disabled={loading}

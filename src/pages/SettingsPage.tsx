@@ -1,12 +1,10 @@
 import { useState, useEffect } from 'react';
 import api from '../api';
 import { Settings, ShieldCheck, Database, RefreshCw, Loader2, Award, Cpu, BarChart3 } from 'lucide-react';
-import toast from 'react-hot-toast';
 
 export default function SettingsPage() {
   const [info, setInfo] = useState<any>(null);
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
 
   const fetchInfo = async () => {
     try {
@@ -17,19 +15,6 @@ export default function SettingsPage() {
   };
 
   useEffect(() => { fetchInfo(); }, []);
-
-  const handleRetrain = async () => {
-    setRefreshing(true);
-    try {
-      const res = await api.post('/train-model');
-      await fetchInfo();
-      toast.success(res.data?.message || 'AI model retrained successfully!');
-    } catch (err) {
-      console.error(err);
-      toast.error('Failed to retrain AI model');
-    }
-    finally { setRefreshing(false); }
-  };
 
   const accuracy = parseFloat(info?.accuracy_score || '94.2');
 
@@ -188,15 +173,6 @@ export default function SettingsPage() {
                   <span className="font-bold text-white text-sm">{value}</span>
                 </div>
               ))}
-
-              <button
-                onClick={handleRetrain}
-                disabled={refreshing}
-                className="w-full mt-2 py-3 rounded-xl font-black text-white flex items-center justify-center gap-2 transition-all ripple-effect btn-neon btn-neon-blue disabled:opacity-50"
-              >
-                {refreshing ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />}
-                {refreshing ? 'Retraining Model...' : 'Retrain AI Model'}
-              </button>
             </div>
           </div>
         </div>

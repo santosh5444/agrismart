@@ -30,17 +30,19 @@ router = APIRouter(prefix="/api/farmer")
 _db_lock = threading.Lock()
 
 def _verify_farmer_auth(authorization: Optional[str], farmer_id: str = "", mobile: str = "") -> bool:
-    if not authorization:
-        return True
+    if not authorization or not isinstance(authorization, str):
+        return False
     try:
         token = authorization.replace("Bearer ", "").strip()
+        if not token:
+            return False
         decoded = decode_token(token)
         if not decoded:
             return False
         token_sub = str(decoded.get("sub", ""))
         token_mobile = str(decoded.get("mobile", ""))
         token_role = str(decoded.get("role", ""))
-        if token_role and token_role != "farmer":
+        if token_role != "farmer":
             return False
         if farmer_id and token_sub and token_sub != farmer_id:
             return False
@@ -49,6 +51,26 @@ def _verify_farmer_auth(authorization: Optional[str], farmer_id: str = "", mobil
         return True
     except Exception:
         return False
+
+def _verify_consumer_auth(authorization: Optional[str], user_id: str = "") -> Optional[str]:
+    if not authorization or not isinstance(authorization, str):
+        return None
+    try:
+        token = authorization.replace("Bearer ", "").strip()
+        if not token:
+            return None
+        decoded = decode_token(token)
+        if not decoded or str(decoded.get("role", "")) != "consumer":
+            return None
+        token_uid = str(decoded.get("sub", "")).strip()
+        if not token_uid:
+            return None
+        req_uid = str(user_id or "").strip()
+        if req_uid and req_uid != "guest" and req_uid != token_uid:
+            return None
+        return token_uid
+    except Exception:
+        return None
 
 def _load_crops():
     crops = db_load("crops", [])
@@ -161,7 +183,9 @@ def delete_crop(crop_id: str, farmer_id: str = "", mobile: str = "", authorizati
         return {"success": True, "message": "Crop deleted"}
 
 @router.get("/crops")
-def get_farmer_crops(farmer_id: str = "", mobile: str = ""):
+def get_farmer_crops(farmer_id: str = "", mobile: str = "", authorization: Optional[str] = Header(None)):
+    if not _verify_farmer_auth(authorization, farmer_id, mobile):
+        return {"success": False, "message": "Unauthorized farmer access"}
     crops = _load_crops()
     farmer_crops = []
     for c in crops:
@@ -174,7 +198,11 @@ def get_farmer_crops(farmer_id: str = "", mobile: str = ""):
     return {"success": True, "crops": farmer_crops}
 
 @router.get("/all-crops")
-def get_all_crops():
+def get_all_crops(authorization: Optional[str] = Header(None)):
+    token = (authorization or "").replace("Bearer ", "").strip()
+    decoded = decode_token(token) if token else None
+    if not decoded or decoded.get("role") != "admin":
+        return {"success": False, "message": "Unauthorized access"}
     return {"success": True, "crops": _load_crops()}
 
 def calculate_distance(lat1, lon1, lat2, lon2):
@@ -402,7 +430,10 @@ def checkout_validate(req: CheckoutRequest):
     return {"success": True}
 
 @router.post("/checkout/confirm")
-def checkout_confirm(req: CheckoutRequest):
+def checkout_confirm(req: CheckoutRequest, authorization: Optional[str] = Header(None)):
+    auth_uid = _verify_consumer_auth(authorization, req.user_id or "")
+    if not auth_uid:
+        return {"success": False, "message": "Unauthorized consumer session. Please sign in again."}
     if not req.items:
         return {"success": False, "message": "Cart is empty"}
     with _db_lock:
@@ -462,7 +493,7 @@ def checkout_confirm(req: CheckoutRequest):
         order_record = {
             "id": f"ORD-{order_uid}",
             "created_at": datetime.now(timezone.utc).isoformat(),
-            "consumer_id": req.user_id or "guest",
+            "consumer_id": auth_uid,
             "consumer_name": req.consumer_name or "Customer",
             "consumer_mobile": req.consumer_mobile or "",
             "delivery_address": (req.delivery_address or "").strip() or (req.consumer_district or "Local District"),
@@ -505,19 +536,29 @@ def get_farmer_orders(farmer_id: str = "", mobile: str = "", authorization: Opti
     if not _verify_farmer_auth(authorization, farmer_id, mobile):
         return {"success": False, "message": "Unauthorized farmer access"}
 
+    token_sub = ""
+    if authorization and isinstance(authorization, str):
+        decoded = decode_token(authorization.replace("Bearer ", "").strip())
+        if decoded:
+            token_sub = str(decoded.get("sub", ""))
+    effective_farmer_id = _normalize(farmer_id) or token_sub
+
     orders = _load_orders()
     farmer_orders = []
     total_earnings = 0.0
+    delivered_earned = 0.0
     pending_count = 0
 
     for o in orders:
-        my_items = [it for it in o.get("items", []) if _matches_farmer(it, farmer_id, mobile)]
+        my_items = [it for it in o.get("items", []) if _matches_farmer(it, effective_farmer_id, mobile)]
         if not my_items:
             continue
         farmer_subtotal = round(sum(float(it.get("farmer_payout", it.get("line_total", 0))) for it in my_items), 2)
         farmer_status = _compute_order_status(my_items)
         if farmer_status != "cancelled":
             total_earnings += farmer_subtotal
+            if farmer_status == "delivered":
+                delivered_earned += farmer_subtotal
         if farmer_status in ("pending", "packing"):
             pending_count += 1
         farmer_orders.append({
@@ -543,13 +584,27 @@ def get_farmer_orders(farmer_id: str = "", mobile: str = "", authorization: Opti
             ],
         })
 
+    all_payouts = db_load("payouts", [])
+    my_payouts = [
+        p for p in all_payouts
+        if effective_farmer_id and str(p.get("farmer_id", "")) == effective_farmer_id
+    ]
+    my_payouts.sort(key=lambda p: str(p.get("settled_at") or ""), reverse=True)
+    settled_amount = round(sum(float(p.get("amount", 0) or 0) for p in my_payouts), 2)
+    delivered_earned = round(delivered_earned, 2)
+    balance_due = round(max(0.0, delivered_earned - settled_amount), 2)
+
     return {
         "success": True,
         "orders": farmer_orders,
+        "payouts": my_payouts,
         "summary": {
             "total_orders": len(farmer_orders),
             "pending_count": pending_count,
             "total_earnings": round(total_earnings, 2),
+            "delivered_earned": delivered_earned,
+            "settled_amount": settled_amount,
+            "balance_due": balance_due,
         },
     }
 
@@ -592,15 +647,12 @@ def update_farmer_order_status(order_id: str, req: OrderStatusUpdateRequest, aut
 
 @router.get("/consumer-orders")
 def get_consumer_orders(user_id: str = "", authorization: Optional[str] = Header(None)):
-    if not user_id:
-        return {"success": True, "orders": []}
-    if authorization and isinstance(authorization, str):
-        decoded = decode_token(authorization.replace("Bearer ", "").strip())
-        if decoded and decoded.get("role") == "consumer" and str(decoded.get("sub", "")) != str(user_id):
-            return {"success": False, "message": "Unauthorized consumer access"}
+    auth_uid = _verify_consumer_auth(authorization, user_id)
+    if not auth_uid:
+        return {"success": False, "message": "Unauthorized consumer access"}
 
     orders = _load_orders()
-    my_orders = [_sanitize_order_for_consumer(o) for o in orders if str(o.get("consumer_id", "")) == str(user_id)]
+    my_orders = [_sanitize_order_for_consumer(o) for o in orders if str(o.get("consumer_id", "")) == auth_uid]
     my_orders.sort(key=lambda o: str(o.get("created_at") or ""), reverse=True)
     return {"success": True, "orders": my_orders}
 
@@ -609,13 +661,9 @@ class ConsumerOrderCompleteRequest(BaseModel):
 
 @router.put("/consumer-orders/{order_id}/complete")
 def complete_consumer_order(order_id: str, req: ConsumerOrderCompleteRequest, authorization: Optional[str] = Header(None)):
-    req_uid = str(req.user_id or "").strip()
-    if authorization and isinstance(authorization, str):
-        decoded = decode_token(authorization.replace("Bearer ", "").strip())
-        if decoded and decoded.get("role") == "consumer" and decoded.get("sub"):
-            if req_uid and req_uid != str(decoded.get("sub")):
-                return {"success": False, "message": "Unauthorized consumer order update"}
-            req_uid = str(decoded.get("sub"))
+    auth_uid = _verify_consumer_auth(authorization, req.user_id or "")
+    if not auth_uid:
+        return {"success": False, "message": "Unauthorized consumer order update"}
 
     with _db_lock:
         orders = _load_orders()
@@ -624,7 +672,7 @@ def complete_consumer_order(order_id: str, req: ConsumerOrderCompleteRequest, au
         for o in orders:
             if o.get("id") == order_id:
                 owner_id = str(o.get("consumer_id", ""))
-                if owner_id and owner_id != "guest" and req_uid and owner_id != req_uid:
+                if owner_id != auth_uid:
                     return {"success": False, "message": "Unauthorized consumer order update"}
                 for it in o.get("items", []):
                     it["item_status"] = "delivered"
@@ -645,13 +693,9 @@ def complete_consumer_order(order_id: str, req: ConsumerOrderCompleteRequest, au
 
 @router.put("/consumer-orders/{order_id}/cancel")
 def cancel_consumer_order(order_id: str, req: ConsumerOrderCompleteRequest, authorization: Optional[str] = Header(None)):
-    req_uid = str(req.user_id or "").strip()
-    if authorization and isinstance(authorization, str):
-        decoded = decode_token(authorization.replace("Bearer ", "").strip())
-        if decoded and decoded.get("role") == "consumer" and decoded.get("sub"):
-            if req_uid and req_uid != str(decoded.get("sub")):
-                return {"success": False, "message": "Unauthorized consumer order cancellation"}
-            req_uid = str(decoded.get("sub"))
+    auth_uid = _verify_consumer_auth(authorization, req.user_id or "")
+    if not auth_uid:
+        return {"success": False, "message": "Unauthorized consumer order cancellation"}
 
     with _db_lock:
         orders = _load_orders()
@@ -663,7 +707,7 @@ def cancel_consumer_order(order_id: str, req: ConsumerOrderCompleteRequest, auth
         for o in orders:
             if o.get("id") == order_id:
                 owner_id = str(o.get("consumer_id", ""))
-                if owner_id and owner_id != "guest" and req_uid and owner_id != req_uid:
+                if owner_id != auth_uid:
                     return {"success": False, "message": "Unauthorized consumer order cancellation"}
                 cur_status = str(o.get("status") or "pending").lower()
                 if cur_status == "cancelled":

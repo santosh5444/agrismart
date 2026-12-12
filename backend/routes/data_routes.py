@@ -4,7 +4,7 @@ import json
 import math
 import pandas as pd
 from typing import Optional
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Header
 from pydantic import BaseModel
 
 try:
@@ -14,6 +14,7 @@ try:
         get_procurement_price as _get_procurement_price,
         compute_consumer_hub_price as _compute_hub_price,
     )
+    from .admin_routes import _verify_admin
 except ImportError:
     from translation_utils import translate_from_english, translate_to_english
     from data_loader import (
@@ -21,6 +22,7 @@ except ImportError:
         get_procurement_price as _get_procurement_price,
         compute_consumer_hub_price as _compute_hub_price,
     )
+    from routes.admin_routes import _verify_admin
 
 router = APIRouter(prefix="/api")
 
@@ -374,7 +376,9 @@ def list_vegetables():
     return _veg_cache
 
 @router.post("/train-model")
-def trigger_training():
+def trigger_training(authorization: Optional[str] = Header(None)):
+    if not _verify_admin(authorization):
+        return {"success": False, "message": "Unauthorized admin access"}
     try:
         from ..ml_model.train import train_model  # pyre-ignore[21]
     except ImportError:

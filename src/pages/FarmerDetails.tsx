@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import api from '../api';
 import {
   PackageOpen, MapPin, Scale, Plus, Loader2, Navigation, CheckCircle2,
-  Sprout, IndianRupee, TrendingUp, ClipboardList, Truck, PackageCheck, Clock, Volume2, Sparkles
+  Sprout, IndianRupee, TrendingUp, ClipboardList, Truck, PackageCheck, Clock, Volume2, Sparkles, XCircle
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import VoiceAssistant from '../components/VoiceAssistant';
@@ -48,10 +48,21 @@ export default function FarmerDetails() {
   const [advLoading, setAdvLoading] = useState(false);
   const [advRecs, setAdvRecs] = useState<any[]>([]);
   const [orders, setOrders] = useState<any[]>([]);
-  const [orderSummary, setOrderSummary] = useState<{ total_orders: number; pending_count: number; total_earnings: number }>({
+  const [payouts, setPayouts] = useState<any[]>([]);
+  const [orderSummary, setOrderSummary] = useState<{
+    total_orders: number;
+    pending_count: number;
+    total_earnings: number;
+    delivered_earned?: number;
+    settled_amount?: number;
+    balance_due?: number;
+  }>({
     total_orders: 0,
     pending_count: 0,
     total_earnings: 0,
+    delivered_earned: 0,
+    settled_amount: 0,
+    balance_due: 0,
   });
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
   const [uiLang, setUiLang] = useState<AppLang>(() => {
@@ -83,6 +94,7 @@ export default function FarmerDetails() {
       const ordRes = await api.get(farmerOrdersEndpoint);
       if (ordRes.data.success) {
         setOrders(ordRes.data.orders || []);
+        setPayouts(ordRes.data.payouts || []);
         if (ordRes.data.summary) setOrderSummary(ordRes.data.summary);
       }
     } catch {}
@@ -110,6 +122,7 @@ export default function FarmerDetails() {
         if (vegRes.data.success) setVegetables(vegRes.data.vegetables);
         if (ordRes.data.success) {
           setOrders(ordRes.data.orders || []);
+          setPayouts(ordRes.data.payouts || []);
           if (ordRes.data.summary) setOrderSummary(ordRes.data.summary);
         }
         if (cropsRes.data.success) {
@@ -508,6 +521,9 @@ export default function FarmerDetails() {
           <div className="p-4 rounded-2xl glass border-green-500/20">
             <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">{t.earnings}</p>
             <p className="text-2xl font-black text-green-400 mt-1">₹{orderSummary.total_earnings}</p>
+            <p className="text-[10px] text-slate-400 mt-0.5">
+              ₹{orderSummary.settled_amount ?? 0} settled · <span className="text-amber-300 font-semibold">₹{orderSummary.balance_due ?? 0} due</span>
+            </p>
           </div>
         </div>
 
@@ -676,7 +692,23 @@ export default function FarmerDetails() {
             )}
           </div>
         ) : activeTab === 'orders' ? (
-          <div className="rounded-3xl glass border-blue-500/20 shadow-2xl overflow-hidden animate-slide-up">
+          <div className="space-y-6 animate-slide-up">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="p-4 rounded-2xl glass border-white/10">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Delivered Earned</p>
+                <p className="text-xl font-black text-white mt-1">₹{orderSummary.delivered_earned ?? 0}</p>
+              </div>
+              <div className="p-4 rounded-2xl glass border-emerald-500/25">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">Settled by Hub</p>
+                <p className="text-xl font-black text-emerald-400 mt-1">₹{orderSummary.settled_amount ?? 0}</p>
+              </div>
+              <div className="p-4 rounded-2xl glass border-amber-500/25">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-amber-300">Balance Due</p>
+                <p className="text-xl font-black text-amber-300 mt-1">₹{orderSummary.balance_due ?? 0}</p>
+              </div>
+            </div>
+
+            <div className="rounded-3xl glass border-blue-500/20 shadow-2xl overflow-hidden">
             <div className="p-6 bg-blue-500/5 border-b border-blue-500/10 flex justify-between items-center">
               <div className="flex items-center gap-3">
                 <Truck className="w-5 h-5 text-blue-400" />
@@ -707,11 +739,13 @@ export default function FarmerDetails() {
                             ord.status === 'delivered' ? 'bg-green-500/15 text-green-400 border-green-500/30' :
                             ord.status === 'dispatched' ? 'bg-blue-500/15 text-blue-400 border-blue-500/30' :
                             ord.status === 'packing' ? 'bg-amber-500/15 text-amber-400 border-amber-500/30' :
+                            ord.status === 'cancelled' ? 'bg-red-500/15 text-red-400 border-red-500/30' :
                             'bg-yellow-500/15 text-yellow-300 border-yellow-500/30'
                           }`}>
                             {ord.status === 'delivered' ? <CheckCircle2 className="w-3 h-3" /> :
                              ord.status === 'dispatched' ? <Truck className="w-3 h-3" /> :
                              ord.status === 'packing' ? <PackageCheck className="w-3 h-3" /> :
+                             ord.status === 'cancelled' ? <XCircle className="w-3 h-3" /> :
                              <Clock className="w-3 h-3" />}
                             {ord.status}
                           </span>
@@ -794,6 +828,33 @@ export default function FarmerDetails() {
                 ))
               )}
             </div>
+            </div>
+
+            {payouts.length > 0 && (
+              <div className="rounded-3xl glass border-emerald-500/20 shadow-2xl overflow-hidden">
+                <div className="px-6 py-4 bg-emerald-500/5 border-b border-emerald-500/10 flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <IndianRupee className="w-4 h-4 text-emerald-400" />
+                    <h3 className="text-sm font-black text-white">Settlement Payouts Received</h3>
+                  </div>
+                  <span className="text-[11px] font-bold text-emerald-300">{payouts.length} Transfers</span>
+                </div>
+                <div className="divide-y divide-white/5">
+                  {payouts.map((p: any) => (
+                    <div key={p.id} className="px-6 py-3.5 flex items-center justify-between text-xs hover:bg-white/5">
+                      <div>
+                        <span className="font-black text-white">{p.id}</span>
+                        <span className="text-slate-400 ml-2">· {p.reference || 'Settlement Transfer'}</span>
+                        <div className="text-[10px] text-slate-500 mt-0.5">
+                          {p.settled_at ? new Date(p.settled_at).toLocaleString() : ''}
+                        </div>
+                      </div>
+                      <span className="text-sm font-black text-emerald-400">+ ₹{p.amount}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           <>
