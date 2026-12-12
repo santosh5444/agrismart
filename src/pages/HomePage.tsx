@@ -3,8 +3,8 @@ import api from '../api';
 import PriceTrendModal from '../components/PriceTrendModal';
 import { getVegTelugu } from '../utils/telugu';
 import {
-  Search, MapPin, TrendingDown, TrendingUp, Loader2,
-  Star, ShoppingCart, Trash2, Plus, Minus, Package, Truck, X,
+  Search, MapPin, TrendingUp, Loader2,
+  ShoppingCart, Trash2, Plus, Minus, Package, Truck, X,
   CreditCard, Banknote, ClipboardList, CheckCircle2, Clock, PackageCheck, Navigation, Zap, RotateCcw, XCircle
 } from 'lucide-react';
 
@@ -15,7 +15,6 @@ import { motion, AnimatePresence } from 'framer-motion';
 import toast from 'react-hot-toast';
 import { calculateDistance } from '../utils/distance';
 
-interface Recommendation { vegetable: string; district: string; lat: number; lon: number; avg_price: number; predicted_price: number; }
 interface SearchResult { id?: string; farmer_name?: string; mobile?: string; land_acres?: number; vegetable: string; district: string; lat?: number; lon?: number; avg_price: number; quantity?: number; farmer_id?: string; farm_count?: number; is_pool?: boolean; }
 
 const VEG_EMOJIS: Record<string, string> = {
@@ -41,10 +40,8 @@ export default function HomePage() {
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [searchDistrict, setSearchDistrict] = useState(localStorage.getItem('consumer_location') || 'Guntur');
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
-  const [recommendations, setRecommendations] = useState<Recommendation[]>([]);
   const [districts, setDistricts] = useState<{ district: string }[]>([]);
   const [loadingSearch, setLoadingSearch] = useState(false);
-  const [loadingRecs, setLoadingRecs] = useState(true);
   
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isOrdersOpen, setIsOrdersOpen] = useState(false);
@@ -158,7 +155,6 @@ export default function HomePage() {
         return keywords.some((kw) => vegName.includes(kw));
       });
   const safeDistricts = Array.isArray(districts) ? districts : [];
-  const safeRecommendations = Array.isArray(recommendations) ? recommendations : [];
   
   const { items, addItem, removeItem, updateQuantity, getTotal, clearCart } = useCartStore();
   const { userId: currentUserId, name: currentUserName, mobile: currentUserMobile } = useAuthStore();
@@ -424,14 +420,9 @@ export default function HomePage() {
   useEffect(() => {
     const fetchInitialData = async () => {
       try {
-        const [recRes, distRes] = await Promise.all([
-          api.get(`/recommendations?district=${userLocation}`),
-          api.get('/districts'),
-        ]);
-        if (recRes.data.success) setRecommendations(recRes.data.recommendations);
+        const distRes = await api.get('/districts');
         if (distRes.data.success) setDistricts(distRes.data.districts);
       } catch (err) { console.error(err); }
-      finally { setLoadingRecs(false); }
     };
     fetchInitialData();
     fetchConsumerOrders();
@@ -965,41 +956,6 @@ export default function HomePage() {
                 })}
               </div>
             )}
-          </div>
-        </div>
-
-        <div>
-          <div className="flex items-center gap-3 mb-6"><div className="p-2 bg-blue-500/20 rounded-xl"><TrendingDown className="w-5 h-5 text-blue-400" /></div><div><h2 className="text-2xl font-black text-white">Recommended Near You</h2><p className="text-sm text-slate-500 uppercase tracking-widest leading-none mt-1">AI picks for {userLocation}</p></div></div>
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
-            {safeRecommendations.map((rec, i) => {
-              if (!rec) return null;
-              return (
-                <div key={i} className="p-5 rounded-2xl glass border-white/5 hover:border-green-500/30 transition-colors">
-                  <div className="flex justify-between items-start mb-4"><div className="w-12 h-12 rounded-xl bg-green-500/10 border border-green-500/20 flex items-center justify-center text-2xl">{getEmoji(rec.vegetable)}</div><span className="text-[10px] font-bold px-2 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-blue-400 flex items-center gap-1 uppercase"><Star className="w-2.5 h-2.5" /> AI Pick</span></div>
-                  <h3 className="font-black text-white mb-1 flex items-baseline gap-1.5">
-                    <span>{rec.vegetable}</span>
-                    {getVegTelugu(rec.vegetable) && <span className="text-xs text-green-400/90 font-medium">({getVegTelugu(rec.vegetable)})</span>}
-                  </h3><p className="text-[10px] text-slate-500 flex items-center gap-1 mb-4"><MapPin className="w-2.5" /> {rec.district}</p>
-                  <div className="pt-3 border-t border-white/5 flex items-end justify-between">
-                    <div>
-                      <p className="text-[9px] font-bold uppercase text-slate-500 mb-1">Latest Market</p>
-                      <p className="text-xl font-black text-white">₹{rec.avg_price}<span className="text-[10px] font-normal text-slate-500 ml-0.5">/kg</span></p>
-                    </div>
-                    <div className="text-right">
-                      <p className="text-[9px] font-bold uppercase text-blue-400 mb-1">AI Forecast</p>
-                      <p className="text-lg font-black text-green-400">₹{rec.predicted_price}<span className="text-[10px] font-normal text-slate-500 ml-0.5">/kg</span></p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setTrendModal({ open: true, vegetable: rec.vegetable, district: rec.district })}
-                    className="w-full mt-3 py-1.5 rounded-xl bg-blue-500/10 hover:bg-blue-500/20 text-blue-300 border border-blue-500/20 text-[10px] font-bold flex items-center justify-center gap-1.5 transition-all"
-                  >
-                    <TrendingUp className="w-3 h-3" /> 30-Day AI Trend
-                  </button>
-                </div>
-              );
-            })}
           </div>
         </div>
       </div>

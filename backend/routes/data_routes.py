@@ -483,10 +483,7 @@ def get_vegetables(
     filtered = []
     for p in pools.values():
         total_qty = round(p["total_qty"], 1)
-        hub_p = _get_hub_price(p["vegetable"], p["district"])
-        if hub_p is not None:
-            avg_price = float(hub_p)
-        elif total_qty > 0:
+        if total_qty > 0:
             avg_price = float(_compute_hub_price(p["weighted_sum"] / total_qty))
         else:
             avg_price = float(_compute_hub_price(sum(p["fallback_prices"]) / max(1, len(p["fallback_prices"]))))

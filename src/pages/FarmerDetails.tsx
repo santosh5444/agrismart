@@ -24,7 +24,6 @@ export default function FarmerDetails() {
   const [formData, setFormData] = useState({ district: '', vegetable: '', quantity: '', price: '', street: '', city: '', pincode: '' });
   const [predictedPrice, setPredictedPrice] = useState<number | null>(null);
   const [procurementPrice, setProcurementPrice] = useState<number | null>(null);
-  const [hubPrice, setHubPrice] = useState<number | null>(null);
   const [checkingPrice, setCheckingPrice] = useState(false);
   const [priceError, setPriceError] = useState<string | null>(null);
   const [location, setLocation] = useState<{ lat: number; lon: number } | null>(() => {
@@ -192,23 +191,22 @@ export default function FarmerDetails() {
             const procRate = res.data.procurement_price ?? Math.max(1, Math.round(res.data.latest_price ?? res.data.predicted_price));
             setPredictedPrice(res.data.predicted_price);
             setProcurementPrice(procRate);
-            setHubPrice(res.data.hub_price ?? procRate);
             setFormData(prev => ({ ...prev, price: String(Math.round(procRate)) }));
           }
         } catch {} finally { setCheckingPrice(false); }
-      } else { setPredictedPrice(null); setProcurementPrice(null); setHubPrice(null); }
+      } else { setPredictedPrice(null); setProcurementPrice(null); }
     };
     fetchPrediction();
   }, [formData.district, formData.vegetable]);
 
   useEffect(() => {
-    if (procurementPrice === null && formData.price) {
+    if (formData.price) {
       const p = parseFloat(formData.price);
       if (isNaN(p) || p <= 0) {
         setPriceError('⚠️ Price must be greater than ₹0/kg');
       } else { setPriceError(null); }
     } else { setPriceError(null); }
-  }, [formData.price, procurementPrice]);
+  }, [formData.price]);
 
   const detectFarmerGps = (districtPool: any[], silent = false) => {
     if (!navigator.geolocation) return;
@@ -297,15 +295,56 @@ export default function FarmerDetails() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.district || !formData.vegetable || !formData.quantity) {
-      toast.error(uiLang === 'te-IN' ? 'దయచేసి కూరగాయ మరియు బరువు ఎంచుకోండి' : uiLang === 'hi-IN' ? 'कृपया सब्जी और वजन चुनें' : 'Please select district, vegetable and quantity');
+    const effectiveDistrict = (
+      formData.district ||
+      localStorage.getItem('agrismart_farmer_district') ||
+      districts[0]?.district ||
+      ''
+    ).trim();
+    if (!effectiveDistrict) {
+      toast.error(uiLang === 'te-IN' ? 'దయచేసి మీ జిల్లాను ఎంచుకోండి' : uiLang === 'hi-IN' ? 'कृपया अपना जिला चुनें' : 'Please select your district');
       return;
     }
-    if (priceError) return;
+    if (!formData.vegetable) {
+      toast.error(uiLang === 'te-IN' ? 'దయచేసి కూరగాయను ఎంచుకోండి' : uiLang === 'hi-IN' ? 'कृपया सब्जी चुनें' : 'Please select a vegetable');
+      return;
+    }
+    const qtyNum = parseFloat(formData.quantity || '0');
+    if (isNaN(qtyNum) || qtyNum <= 0) {
+      toast.error(uiLang === 'te-IN' ? 'దయచేసి సరైన బరువు (కేజీ) నమోదు చేయండి' : uiLang === 'hi-IN' ? 'कृपया सही मात्रा (किलो) दर्ज करें' : 'Please enter a valid quantity in kg');
+      return;
+    }
+    const rawPriceNum = parseFloat(formData.price || '0');
+    const submitPrice = !isNaN(rawPriceNum) && rawPriceNum > 0
+      ? rawPriceNum
+      : (procurementPrice !== null ? Math.round(procurementPrice) : 0);
+    if (!submitPrice || submitPrice <= 0) {
+      toast.error(uiLang === 'te-IN' ? 'దయచేసి కిలో ధర నమోదు చేయండి' : uiLang === 'hi-IN' ? 'कृपया प्रति किलो दाम दर्ज करें' : 'Please enter your price per kg');
+      return;
+    }
+    if (priceError) {
+      toast.error(priceError);
+      return;
+    }
+    if (!formData.district && effectiveDistrict) {
+      setFormData(prev => ({ ...prev, district: effectiveDistrict }));
+    }
     setLoading(true);
     try {
-      const submitPrice = procurementPrice !== null ? Math.round(procurementPrice) : parseFloat(formData.price || '0');
-      const res = await api.post('/farmer/details', { farmer_id: farmerId, name: farmerName, mobile: farmerMobile, district: formData.district, vegetable: formData.vegetable, quantity: parseFloat(formData.quantity), price: submitPrice, street: formData.street, city: formData.city, pincode: formData.pincode, lat: location?.lat, lon: location?.lon });
+      const res = await api.post('/farmer/details', {
+        farmer_id: farmerId || '',
+        name: farmerName || '',
+        mobile: farmerMobile || '',
+        district: effectiveDistrict,
+        vegetable: formData.vegetable,
+        quantity: qtyNum,
+        price: submitPrice,
+        street: formData.street || '',
+        city: formData.city || '',
+        pincode: formData.pincode || '',
+        lat: location?.lat ?? null,
+        lon: location?.lon ?? null,
+      });
       if (res.data.success) {
         setCrops([...crops, res.data.entry]);
         const spokenVeg = getVegLocalName(formData.vegetable, uiLang);
@@ -315,12 +354,15 @@ export default function FarmerDetails() {
           : `${formData.quantity} kg ${formData.vegetable} listed!`,
           uiLang
         );
-        setFormData(prev => ({ ...prev, vegetable: '', quantity: '', price: '' }));
-        toast.success("Crop listed successfully! 🌾");
+        setFormData(prev => ({ ...prev, district: effectiveDistrict, vegetable: '', quantity: '', price: '' }));
+        toast.success(`Crop listed at ₹${res.data.entry?.price ?? submitPrice}/kg! 🌾`);
       } else {
         toast.error(res.data.message || "Could not list crop");
       }
-    } catch { toast.error("Server error"); } finally { setLoading(false); }
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || err?.response?.data?.detail?.[0]?.msg || 'Server error while saving crop';
+      toast.error(msg);
+    } finally { setLoading(false); }
   };
 
   const handleVoiceCommand = async (res: any) => {
@@ -331,18 +373,18 @@ export default function FarmerDetails() {
       if (!matchedVeg || !quantity) return;
       try {
         const postRes = await api.post('/farmer/details', {
-          farmer_id: farmerId,
-          name: farmerName,
-          mobile: farmerMobile,
+          farmer_id: farmerId || '',
+          name: farmerName || '',
+          mobile: farmerMobile || '',
           district: matchedDist,
           vegetable: matchedVeg,
           quantity: Number(quantity),
           price: Number(price || 0),
-          street: formData.street,
-          city: formData.city,
-          pincode: formData.pincode,
-          lat: location?.lat,
-          lon: location?.lon,
+          street: formData.street || '',
+          city: formData.city || '',
+          pincode: formData.pincode || '',
+          lat: location?.lat ?? null,
+          lon: location?.lon ?? null,
         });
         if (postRes.data.success) {
           setCrops(prev => [...prev, postRes.data.entry]);
@@ -400,7 +442,16 @@ export default function FarmerDetails() {
   const handleUpdate = async (cropId: string, diff: {price?: number, quantity?: number}) => {
     const currentCrop = crops.find(c => c.id === cropId);
     if (!currentCrop) return;
-    const req = { ...currentCrop, ...diff, farmer_id: farmerId };
+    const req = {
+      ...currentCrop,
+      ...diff,
+      farmer_id: farmerId || currentCrop.farmer_id || '',
+      name: currentCrop.name || farmerName || '',
+      mobile: currentCrop.mobile || farmerMobile || '',
+      street: currentCrop.street || '',
+      city: currentCrop.city || '',
+      pincode: currentCrop.pincode || '',
+    };
     try {
       const res = await api.put(`/farmer/crops/${cropId}`, req);
       if (res.data.success) {
@@ -911,14 +962,14 @@ export default function FarmerDetails() {
             <div className="grid md:grid-cols-3 gap-5">
               <div className="space-y-2">
                 <label className="text-sm font-bold flex items-center gap-1.5 text-green-300/80"><MapPin className="w-4" /> {t.pickDistrict}</label>
-                <select required value={formData.district} onChange={e => { localStorage.setItem('agrismart_farmer_district', e.target.value); setFormData({...formData, district: e.target.value}); }} style={selectStyle}>
+                <select value={formData.district} onChange={e => { localStorage.setItem('agrismart_farmer_district', e.target.value); setFormData({...formData, district: e.target.value}); }} style={selectStyle}>
                   <option value="">Select...</option>
                   {districts.map(d=><option key={d.district} value={d.district}>{d.district}</option>)}
                 </select>
               </div>
               <div className="space-y-2">
                 <label className="text-sm font-bold flex items-center gap-1.5 text-green-300/80"><Scale className="w-4" /> {t.qtyLabel}</label>
-                <input type="number" required min="1" placeholder="e.g. 50" value={formData.quantity} onChange={e=>setFormData({...formData, quantity: e.target.value})} className="input-dark" />
+                <input type="number" step="any" min="1" placeholder="e.g. 50" value={formData.quantity} onChange={e=>setFormData({...formData, quantity: e.target.value})} className="input-dark" />
                 <div className="flex flex-wrap gap-1.5 pt-1">
                   {[25, 50, 100, 250].map((w) => (
                     <button
@@ -938,7 +989,7 @@ export default function FarmerDetails() {
               </div>
               <div className="space-y-2">
                 <label className="text-sm font-bold flex items-center gap-1.5 text-green-300/80"><IndianRupee className="w-4" /> {t.payRateLabel} (₹/kg)</label>
-                <input type="number" required min="1" readOnly={procurementPrice !== null} placeholder="Auto-set rate" value={formData.price} onChange={e=>setFormData({...formData, price: e.target.value})} className={`input-dark ${procurementPrice !== null ? 'opacity-80 cursor-not-allowed border-green-500/30' : ''} ${priceError ? 'border-red-500' : ''}`} />
+                <input type="number" step="any" min="1" placeholder="Set ₹/kg price" value={formData.price} onChange={e=>setFormData({...formData, price: e.target.value})} className={`input-dark ${priceError ? 'border-red-500' : ''}`} />
               </div>
             </div>
             {priceError && <p className="text-[10px] text-red-400 mt-1">{priceError}</p>}
@@ -979,9 +1030,9 @@ export default function FarmerDetails() {
             {formData.district && formData.vegetable && (
               <div className="p-4 rounded-2xl bg-blue-500/10 border border-blue-500/30 flex flex-wrap justify-between items-center gap-3 text-center">
                 <div className="text-left">
-                  <h4 className="font-bold text-white text-sm">Equal Daily Farmer Pay Rate</h4>
+                  <h4 className="font-bold text-white text-sm">AI Suggested Market Price (Editable)</h4>
                   <p className="text-[10px] text-blue-200/70">
-                    All {formData.district} farmers receive {procurementPrice !== null ? `₹${Math.round(procurementPrice)}/kg` : '--'} · Store price: {hubPrice !== null ? `₹${Math.round(hubPrice)}/kg` : '--'}
+                    Suggested {formData.district} rate: {procurementPrice !== null ? `₹${Math.round(procurementPrice)}/kg` : '--'} · You can edit your price above anytime
                   </p>
                 </div>
                 <div className="flex items-center gap-2.5">
@@ -999,9 +1050,9 @@ export default function FarmerDetails() {
                       const rate = procurementPrice !== null ? Math.round(procurementPrice) : Math.round(predictedPrice || 0);
                       const vName = getVegLocalName(formData.vegetable, uiLang);
                       speakText(
-                        uiLang === 'te-IN' ? `${vName} నేటి సమాన రైతు ధర కిలో ${rate} రూపాయలు.`
-                        : uiLang === 'hi-IN' ? `${vName} का आज का समान किसान दाम ${rate} रुपये प्रति किलो है।`
-                        : `${formData.vegetable} today's equal farmer rate is ${rate} rupees per kg.`,
+                        uiLang === 'te-IN' ? `${vName} మార్కెట్ అంచనా ధర కిలో ${rate} రూపాయలు.`
+                        : uiLang === 'hi-IN' ? `${vName} का अनुमानित बाजार दाम ${rate} रुपये प्रति किलो है।`
+                        : `${formData.vegetable} suggested market rate is ${rate} rupees per kg.`,
                         uiLang
                       );
                     }}
@@ -1058,8 +1109,8 @@ export default function FarmerDetails() {
                     >
                       <Volume2 className="w-3.5 h-3.5" />
                     </button>
-                    <div className="flex items-center px-3 py-1 rounded-full bg-green-500/10 border border-green-500/25 text-[10px] font-bold text-green-300">Paid: ₹{c.price}/kg · Equal Rate</div>
-                    <div className="flex border border-green-500/30 rounded-full overflow-hidden text-[10px] font-bold"><span className="px-3 py-1 bg-green-500/10 text-green-400">{c.quantity}kg</span><button onClick={()=>handleUpdate(c.id, {quantity: c.quantity+1})} className="px-2 bg-green-500/20">+</button><button onClick={()=>handleUpdate(c.id, {quantity: Math.max(1, c.quantity-1)})} className="px-2 bg-green-500/20">-</button></div>
+                    <div className="flex border border-green-500/30 rounded-full overflow-hidden text-[10px] font-bold"><span className="px-3 py-1 bg-green-500/10 text-green-300">₹{c.price}/kg</span><button type="button" onClick={()=>handleUpdate(c.id, {price: Number(c.price || 1)+1})} className="px-2 bg-green-500/20 hover:bg-green-500/35" title="Increase price ₹1">+</button><button type="button" onClick={()=>handleUpdate(c.id, {price: Math.max(1, Number(c.price || 1)-1)})} className="px-2 bg-green-500/20 hover:bg-green-500/35" title="Decrease price ₹1">-</button></div>
+                    <div className="flex border border-green-500/30 rounded-full overflow-hidden text-[10px] font-bold"><span className="px-3 py-1 bg-green-500/10 text-green-400">{c.quantity}kg</span><button type="button" onClick={()=>handleUpdate(c.id, {quantity: Number(c.quantity || 1)+1})} className="px-2 bg-green-500/20">+</button><button type="button" onClick={()=>handleUpdate(c.id, {quantity: Math.max(1, Number(c.quantity || 1)-1)})} className="px-2 bg-green-500/20">-</button></div>
                   </div>
                   <div className="flex items-center gap-3">
                     <button

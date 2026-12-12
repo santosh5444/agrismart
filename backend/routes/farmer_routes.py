@@ -101,32 +101,38 @@ def _matches_farmer(crop, farmer_id: str = "", mobile: str = ""):
 
 class FarmerDetailsRequest(BaseModel):
     farmer_id: str
-    name: str = ""
-    mobile: str = ""
+    name: Optional[str] = ""
+    mobile: Optional[str] = ""
     district: str
     vegetable: str
     quantity: float
     price: float = 0.0
     unit: str = "kg"
-    street: str = ""
-    city: str = ""
-    pincode: str = ""
+    street: Optional[str] = ""
+    city: Optional[str] = ""
+    pincode: Optional[str] = ""
     lat: Optional[float] = None
     lon: Optional[float] = None
 
 @router.post("/details")
 def submit_farmer_details(req: FarmerDetailsRequest, authorization: Optional[str] = Header(None)):
+    raw_price = float(req.price or 0)
     proc_rate = _get_procurement_price(req.vegetable, req.district)
-    effective_price = float(proc_rate) if proc_rate is not None else float(req.price or 0)
-    if effective_price <= 0 or req.quantity <= 0 or not req.vegetable or not req.district:
-        return {"success": False, "message": "Invalid listing data. Price and quantity must be positive."}
-        
-    if not _verify_farmer_auth(authorization, req.farmer_id, req.mobile):
-        return {"success": False, "message": "Unauthorized farmer operation"}
+    effective_price = round(raw_price, 2) if raw_price > 0 else (float(proc_rate) if proc_rate is not None else 0.0)
+    if effective_price <= 0 or float(req.quantity or 0) <= 0 or not (req.vegetable or "").strip() or not (req.district or "").strip():
+        return {"success": False, "message": "Invalid listing data. District, vegetable, price, and quantity must be positive."}
+
+    if not _verify_farmer_auth(authorization, req.farmer_id, req.mobile or ""):
+        return {"success": False, "message": "Unauthorized farmer session. Please sign out and sign in again."}
 
     with _db_lock:
         crops = _load_crops()
         entry = req.dict()
+        entry["name"] = entry.get("name") or ""
+        entry["mobile"] = entry.get("mobile") or ""
+        entry["street"] = entry.get("street") or ""
+        entry["city"] = entry.get("city") or ""
+        entry["pincode"] = entry.get("pincode") or ""
         entry["price"] = effective_price
         entry["id"] = entry.get("id") or str(uuid.uuid4())
         
@@ -144,23 +150,29 @@ def submit_farmer_details(req: FarmerDetailsRequest, authorization: Optional[str
 
         crops.append(entry)
         _save_crops(crops)
-        return {"success": True, "message": "Crop details saved at equal Hub Procurement Rate", "entry": entry}
+        return {"success": True, "message": "Crop listed successfully", "entry": entry}
 
 @router.put("/crops/{crop_id}")
 def update_crop(crop_id: str, req: FarmerDetailsRequest, authorization: Optional[str] = Header(None)):
-    if not _verify_farmer_auth(authorization, req.farmer_id, req.mobile):
+    if not _verify_farmer_auth(authorization, req.farmer_id, req.mobile or ""):
         return {"success": False, "message": "Unauthorized farmer operation"}
 
+    raw_price = float(req.price or 0)
     proc_rate = _get_procurement_price(req.vegetable, req.district)
-    effective_price = float(proc_rate) if proc_rate is not None else float(req.price or 0)
-    if effective_price <= 0 or req.quantity <= 0:
+    effective_price = round(raw_price, 2) if raw_price > 0 else (float(proc_rate) if proc_rate is not None else 0.0)
+    if effective_price <= 0 or float(req.quantity or 0) <= 0:
         return {"success": False, "message": "Invalid listing data. Quantity and price must be positive."}
 
     with _db_lock:
         crops = _load_crops()
         for i, c in enumerate(crops):
-            if c.get("id") == crop_id and _matches_farmer(c, req.farmer_id, req.mobile):
+            if c.get("id") == crop_id and _matches_farmer(c, req.farmer_id, req.mobile or ""):
                 updated = req.dict()
+                updated["name"] = updated.get("name") or c.get("name", "")
+                updated["mobile"] = updated.get("mobile") or c.get("mobile", "")
+                updated["street"] = updated.get("street") or c.get("street", "")
+                updated["city"] = updated.get("city") or c.get("city", "")
+                updated["pincode"] = updated.get("pincode") or c.get("pincode", "")
                 updated["price"] = effective_price
                 updated["id"] = crop_id
                 updated["farmer_id"] = req.farmer_id
@@ -191,9 +203,10 @@ def get_farmer_crops(farmer_id: str = "", mobile: str = "", authorization: Optio
     for c in crops:
         if _matches_farmer(c, farmer_id, mobile):
             c_copy = dict(c)
-            proc_rate = _get_procurement_price(c_copy.get("vegetable", ""), c_copy.get("district", ""))
-            if proc_rate is not None:
-                c_copy["price"] = float(proc_rate)
+            if not c_copy.get("price") or float(c_copy.get("price") or 0) <= 0:
+                proc_rate = _get_procurement_price(c_copy.get("vegetable", ""), c_copy.get("district", ""))
+                if proc_rate is not None:
+                    c_copy["price"] = float(proc_rate)
             farmer_crops.append(c_copy)
     return {"success": True, "crops": farmer_crops}
 
@@ -374,11 +387,8 @@ def _resolve_checkout_allocations(req: CheckoutRequest, crops: list):
                 return None, f"Insufficient combined stock for {target_veg} (only {round(pool_avail, 2)} kg available)"
 
             total_val = sum(float(cand[3].get("price", item.price_per_kg)) * cand[4] for cand in candidates)
-            hub_dist = target_dist or req_dist or (candidates[0][3].get("district", "") if candidates else "")
-            proc_p = _get_procurement_price(target_veg, hub_dist)
-            hub_p = _get_hub_price(target_veg, hub_dist)
-            equal_farmer_rate = float(proc_p) if proc_p is not None else float(max(1, round(total_val / pool_avail)))
-            consumer_unit_price = float(hub_p) if hub_p is not None else float(_compute_hub_price(equal_farmer_rate))
+            weighted_farmer_rate = float(max(1.0, round(total_val / pool_avail, 2)))
+            consumer_unit_price = float(_compute_hub_price(weighted_farmer_rate))
 
             candidates.sort(key=lambda x: (round(x[0], 1), -x[4], x[2]))
             remaining = qty_needed
@@ -388,7 +398,8 @@ def _resolve_checkout_allocations(req: CheckoutRequest, crops: list):
                 take = min(avail, remaining)
                 available_qty[cid] -= take
                 remaining = round(remaining - take, 6)
-                allocations.append((c, round(take, 4), consumer_unit_price, equal_farmer_rate))
+                c_price = float(c.get("price") or weighted_farmer_rate)
+                allocations.append((c, round(take, 4), consumer_unit_price, c_price))
         else:
             cid = str(item.product_id)
             c = crop_map.get(cid)
@@ -411,10 +422,8 @@ def _resolve_checkout_allocations(req: CheckoutRequest, crops: list):
                     return None, f"Home delivery only available within same district. {c.get('vegetable')} is in {c.get('district')}."
 
             available_qty[cid] -= qty_needed
-            proc_p = _get_procurement_price(c.get("vegetable", ""), c.get("district", ""))
-            hub_p = _get_hub_price(c.get("vegetable", ""), c.get("district", ""))
-            farmer_unit_price = float(proc_p) if proc_p is not None else float(c.get("price", item.price_per_kg))
-            consumer_unit_price = float(hub_p) if hub_p is not None else float(_compute_hub_price(farmer_unit_price))
+            farmer_unit_price = float(c.get("price") or item.price_per_kg)
+            consumer_unit_price = float(_compute_hub_price(farmer_unit_price))
             allocations.append((c, qty_needed, consumer_unit_price, farmer_unit_price))
 
     return allocations, None
