@@ -471,7 +471,7 @@ export default function HomePage() {
     <>
       <button 
         onClick={() => setIsCartOpen(true)}
-        className="fixed bottom-28 right-8 w-14 h-14 rounded-full bg-blue-600 text-white flex items-center justify-center shadow-2xl hover:scale-110 transition-all z-[80] animate-glow-blue"
+        className="fixed bottom-28 right-8 w-14 h-14 rounded-full bg-blue-600 text-white flex items-center justify-center shadow-2xl hover:scale-110 transition-transform z-[80] animate-glow-blue"
       >
         <ShoppingCart className="w-6 h-6" />
         {items.length > 0 && <span className="absolute -top-1 -right-1 bg-red-500 text-white text-[10px] font-bold w-5 h-5 rounded-full flex items-center justify-center border-2 border-[#0a0f1e]">{items.reduce((acc, curr) => acc + curr.quantity, 0)}</span>}
@@ -840,7 +840,7 @@ export default function HomePage() {
                 <p className="text-xs text-slate-400">Try selecting "All" categories or clearing your search box.</p>
               </div>
             ) : (
-              <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4 max-h-[620px] overflow-y-auto pr-1 custom-scrollbar">
+              <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
                 {displayedResults.slice(0, 30).map((res, i) => {
                   if (!res) return null;
                   const distance = (consumerLoc && typeof res.lat === 'number' && !isNaN(res.lat) && typeof res.lon === 'number' && !isNaN(res.lon))
@@ -853,7 +853,7 @@ export default function HomePage() {
                   const outOfStock = typeof res.quantity === 'number' && res.quantity <= 0;
 
                   return (
-                    <div key={res.id || i} className="p-4 rounded-2xl bg-white/5 border border-white/10 hover:border-green-500/35 transition-all flex flex-col justify-between gap-3">
+                    <div key={res.id || i} className="p-4 rounded-2xl bg-white/5 border border-white/10 hover:border-green-500/35 transition-colors flex flex-col justify-between gap-3">
                       <div>
                         <div className="flex justify-between items-start gap-2 mb-3">
                           <div className="flex items-center gap-3">

@@ -43,8 +43,7 @@ export default function Chatbot() {
     <>
       <button
         onClick={() => setIsOpen(!isOpen)}
-        className="fixed bottom-8 right-4 sm:right-8 w-14 h-14 rounded-full bg-green-500 text-white flex items-center justify-center shadow-2xl hover:scale-110 transition-all z-[100] animate-glow"
-        style={{ boxShadow: '0 0 20px rgba(34, 197, 94, 0.4)' }}
+        className="fixed bottom-8 right-4 sm:right-8 w-14 h-14 rounded-full bg-green-500 text-white flex items-center justify-center shadow-2xl hover:scale-110 transition-transform z-[100] animate-glow"
       >
         {isOpen ? <X className="w-6 h-6" /> : <MessageSquare className="w-6 h-6" />}
       </button>

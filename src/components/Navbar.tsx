@@ -16,9 +16,8 @@ export default function Navbar() {
 
   return (
     <nav className="w-full" style={{
-      background: 'rgba(10, 15, 30, 0.96)',
-      backdropFilter: 'blur(16px)',
-      WebkitBackdropFilter: 'blur(16px)',
+      background: 'rgba(10, 15, 30, 0.98)',
+      transform: 'translateZ(0)',
       borderBottom: '1px solid rgba(34,197,94,0.18)',
       boxShadow: '0 4px 24px rgba(0,0,0,0.55)'
     }}>
