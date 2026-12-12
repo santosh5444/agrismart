@@ -1,3 +1,4 @@
+import math
 import threading
 from datetime import datetime, timezone
 from typing import Optional
@@ -7,14 +8,30 @@ from pydantic import BaseModel
 try:
     from ..db_helper import db_load, db_save
     from ..auth import driver_signup, driver_login, decode_token, is_driver_approved
+    from ..data_loader import get_district_coords
 except ImportError:
     from db_helper import db_load, db_save
     from auth import driver_signup, driver_login, decode_token, is_driver_approved
+    from data_loader import get_district_coords
 
 router = APIRouter(prefix="/api/driver")
 
 _driver_lock = threading.Lock()
 DRIVER_TRIP_FEE = 30.0
+
+
+def _haversine_km(lat1, lon1, lat2, lon2) -> Optional[float]:
+    if lat1 is None or lon1 is None or lat2 is None or lon2 is None:
+        return None
+    try:
+        la1, lo1, la2, lo2 = map(float, (lat1, lon1, lat2, lon2))
+    except (TypeError, ValueError):
+        return None
+    r = 6371.0
+    dlat = math.radians(la2 - la1)
+    dlon = math.radians(lo2 - lo1)
+    a = math.sin(dlat / 2) ** 2 + math.cos(math.radians(la1)) * math.cos(math.radians(la2)) * math.sin(dlon / 2) ** 2
+    return round(r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a)), 1)
 
 
 class DriverSignupRequest(BaseModel):
@@ -80,12 +97,20 @@ def api_driver_login(req: DriverLoginRequest):
 
 
 @router.get("/orders")
-def get_driver_orders(authorization: Optional[str] = Header(None)):
+def get_driver_orders(
+    lat: Optional[float] = None,
+    lon: Optional[float] = None,
+    show_all: bool = False,
+    authorization: Optional[str] = Header(None),
+):
     driver = _verify_driver(authorization)
     if not driver:
         return {"success": False, "message": "Unauthorized driver access"}
 
     driver_id = str(driver.get("sub", ""))
+    driver_district = str(driver.get("district") or "").strip()
+    d_lat, d_lon = (float(lat), float(lon)) if (lat is not None and lon is not None) else get_district_coords(driver_district)
+
     orders = db_load("orders", [])
     sorted_orders = sorted(orders, key=lambda o: str(o.get("created_at") or ""), reverse=True)
 
@@ -93,6 +118,7 @@ def get_driver_orders(authorization: Optional[str] = Header(None)):
     delivered_trips = 0
     active_trips = 0
     cod_collected = 0.0
+    other_hub_count = 0
     for o in sorted_orders:
         tracking = o.get("tracking") or {}
         assigned_id = str(tracking.get("driver_id") or "")
@@ -106,7 +132,7 @@ def get_driver_orders(authorization: Optional[str] = Header(None)):
             else:
                 active_trips += 1
 
-        # Drivers see orders they claimed, OR unassigned active orders available to pick up
+        # Drivers see orders they claimed, OR unassigned active orders matching their Hub / GPS location
         if assigned_id and assigned_id != driver_id:
             continue
         if not assigned_id and status in ("delivered", "cancelled"):
@@ -115,6 +141,23 @@ def get_driver_orders(authorization: Optional[str] = Header(None)):
         items = o.get("items") or []
         item_parts = [f"{float(it.get('quantity', 0) or 0):g}kg {it.get('vegetable', 'Crop')}" for it in items]
         pickup_districts = sorted({str(it.get("district") or "").strip() for it in items if it.get("district")})
+        primary_hub = str(tracking.get("hub_district") or o.get("hub_district") or (pickup_districts[0] if pickup_districts else "") or o.get("consumer_district") or "").strip()
+
+        hub_lat = tracking.get("hub_lat")
+        hub_lon = tracking.get("hub_lon")
+        if hub_lat is None or hub_lon is None:
+            hub_lat, hub_lon = get_district_coords(primary_hub)
+        pickup_km = _haversine_km(d_lat, d_lon, hub_lat, hub_lon)
+
+        if not assigned_id and not show_all and driver_district:
+            hub_matches = (
+                primary_hub.lower() == driver_district.lower()
+                or any(pd.lower() == driver_district.lower() for pd in pickup_districts)
+            )
+            gps_nearby = (lat is not None and lon is not None and pickup_km is not None and pickup_km <= 35.0)
+            if not hub_matches and not gps_nearby:
+                other_hub_count += 1
+                continue
 
         driver_orders.append({
             "id": o.get("id"),
@@ -128,7 +171,8 @@ def get_driver_orders(authorization: Optional[str] = Header(None)):
             "payment_status": o.get("payment_status", "Pay on Delivery"),
             "total_amount": o.get("total_amount", 0),
             "items_summary": ", ".join(item_parts),
-            "pickup_district": ", ".join(pickup_districts) or o.get("consumer_district", ""),
+            "pickup_district": primary_hub or ", ".join(pickup_districts) or o.get("consumer_district", ""),
+            "pickup_km": pickup_km,
             "claimed_by_me": assigned_id == driver_id,
             "tracking": tracking,
         })
@@ -145,6 +189,8 @@ def get_driver_orders(authorization: Optional[str] = Header(None)):
         "orders": driver_orders,
         "payouts": my_payouts,
         "summary": {
+            "driver_district": driver_district,
+            "other_hub_orders": other_hub_count,
             "trip_rate": DRIVER_TRIP_FEE,
             "delivered_trips": delivered_trips,
             "active_trips": active_trips,

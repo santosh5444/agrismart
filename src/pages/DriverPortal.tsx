@@ -47,6 +47,8 @@ export default function DriverPortal() {
   const [orders, setOrders] = useState<any[]>([]);
   const [driverPayouts, setDriverPayouts] = useState<any[]>([]);
   const [driverSummary, setDriverSummary] = useState<{
+    driver_district?: string;
+    other_hub_orders?: number;
     trip_rate?: number;
     delivered_trips?: number;
     active_trips?: number;
@@ -66,6 +68,7 @@ export default function DriverPortal() {
   const [loadingOrders, setLoadingOrders] = useState(false);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'active' | 'completed'>('active');
+  const [showAllHubs, setShowAllHubs] = useState(false);
 
   const [gpsEnabled, setGpsEnabled] = useState(true);
   const [currentCoords, setCurrentCoords] = useState<{ lat: number; lon: number } | null>(null);
@@ -82,12 +85,21 @@ export default function DriverPortal() {
     }).catch(() => {});
   }, []);
 
-  const fetchOrders = async (tokenOverride?: string) => {
+  const fetchOrders = async (tokenOverride?: string, showAllOverride?: boolean) => {
     const tok = tokenOverride || driverToken;
     if (!tok) return;
     setLoadingOrders(true);
     try {
-      const res = await api.get('/driver/orders', {
+      const params = new URLSearchParams();
+      if (currentCoords) {
+        params.set('lat', String(currentCoords.lat));
+        params.set('lon', String(currentCoords.lon));
+      }
+      if (showAllOverride ?? showAllHubs) {
+        params.set('show_all', 'true');
+      }
+      const q = params.toString();
+      const res = await api.get(q ? `/driver/orders?${q}` : '/driver/orders', {
         headers: { Authorization: `Bearer ${tok}` },
       });
       if (res.data.success) {
@@ -110,12 +122,12 @@ export default function DriverPortal() {
 
   useEffect(() => {
     if (!driverToken) return;
-    fetchOrders(driverToken);
+    fetchOrders(driverToken, showAllHubs);
     const poll = setInterval(() => {
-      if (!document.hidden) fetchOrders(driverToken);
+      if (!document.hidden) fetchOrders(driverToken, showAllHubs);
     }, 10000);
     return () => clearInterval(poll);
-  }, [driverToken]);
+  }, [driverToken, showAllHubs]);
 
   const activeDispatchedOrders = orders.filter(
     (o) => o.claimed_by_me && String(o.status).toLowerCase() === 'dispatched'
@@ -440,7 +452,21 @@ export default function DriverPortal() {
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setShowAllHubs((p) => !p)}
+            className={`px-3 py-2 rounded-xl border text-xs font-bold transition-all ${
+              showAllHubs
+                ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
+                : 'bg-white/5 border-white/10 text-slate-300 hover:text-white'
+            }`}
+            title="Toggle between your nearby Hub orders and all 12 hubs"
+          >
+            {showAllHubs
+              ? 'All Hubs Queue'
+              : `📍 ${driverSummary.driver_district || driverProfile?.district || 'Local'} Hub Only${driverSummary.other_hub_orders ? ` (+${driverSummary.other_hub_orders} other)` : ''}`}
+          </button>
           <button
             type="button"
             disabled={loadingOrders}
@@ -581,7 +607,12 @@ export default function DriverPortal() {
                 <div className="p-3.5 rounded-2xl bg-slate-900/60 border border-white/5 space-y-1.5 text-xs">
                   <div className="flex items-center gap-2 text-slate-300">
                     <PackageCheck className="w-4 h-4 text-green-400 shrink-0" />
-                    <span>Pickup Hub: <b className="text-white">{ord.pickup_district || 'Local AgriSmart Hub'}</b></span>
+                    <span>
+                      Pickup Hub: <b className="text-white">{ord.pickup_district || 'Local AgriSmart Hub'}</b>
+                      {typeof ord.pickup_km === 'number' && (
+                        <span className="text-emerald-300 font-semibold ml-1.5">({ord.pickup_km} km away)</span>
+                      )}
+                    </span>
                   </div>
                   <div className="flex items-center gap-2 text-slate-300">
                     <MapPin className="w-4 h-4 text-blue-400 shrink-0" />
